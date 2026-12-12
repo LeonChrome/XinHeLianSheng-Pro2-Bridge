@@ -25,9 +25,8 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
     private readonly IGamepadOutputSink? outputSink;
     private readonly RearButtonMapper rearButtonMapper = new();
     private readonly FaceButtonMapper faceButtonMapper = new();
-    private FaceButtonConfiguration faceButtonConfiguration = new();
+    private LiveBindings mappings;
     private readonly MotionValidityPolicy motionValidityPolicy = new();
-    private RearButtonConfiguration rearButtonConfiguration = new();
     private int rearCancelRequested;
     private readonly IProgress<ProfessionalImuUiSnapshot>? professionalImuUiProgress;
     private readonly CancellationTokenSource cts = new();
@@ -87,18 +86,17 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
         this.professionalImuOptions = professionalImuOptions ?? ProfessionalImuOptions.Default;
         this.professionalHidAuditController = professionalHidAuditController ?? new ProfessionalHidAuditController();
         this.professionalImuUiProgress = professionalImuUiProgress;
-        rearButtonConfiguration = (rearButtons ?? new()).Normalize();
-        faceButtonConfiguration = (faceButtons ?? new()).Normalize();
+        mappings = new((faceButtons ?? new()).Normalize(), (rearButtons ?? new()).Normalize());
     }
 
     public void SetFaceButtons(FaceButtonConfiguration configuration) =>
-        Volatile.Write(ref faceButtonConfiguration, configuration.Normalize());
-
-    public void SetRearButtons(RearButtonConfiguration configuration)
+        PublishMappings(Volatile.Read(ref mappings) with { Keys = configuration.Normalize() });
+    public void SetRearButtons(RearButtonConfiguration configuration) =>
+        PublishMappings(Volatile.Read(ref mappings) with { Extra = configuration.Normalize() });
+    internal void PublishMappings(LiveBindings next)
     {
-        var next = configuration.Normalize();
-        var previous = Interlocked.Exchange(ref rearButtonConfiguration, next);
-        if (!RearButtonMapper.ProfilesEquivalent(previous.ForMode(profile.Mode), next.ForMode(profile.Mode)))
+        var previous = Interlocked.Exchange(ref mappings, next);
+        if (!RearButtonMapper.ProfilesEquivalent(previous.Extra.ForMode(profile.Mode), next.Extra.ForMode(profile.Mode)))
             CancelRearButtons();
     }
     public void CancelRearButtons() => Interlocked.Or(ref rearCancelRequested, 1);
@@ -396,6 +394,7 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
         uint lastSeenUpdates = 0;
         long lastRateTicks = 0;
         long lastLoopTicks = 0;
+        long lastControlTicks = 0;
         uint? lastPushedUpdate = null;
         uint lastMotionUpdate = 0;
         GamepadState? filteredMotionState = null;
@@ -545,8 +544,10 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                     bool sourceIsRunning = inputSource?.IsRunning == true;
                     TimeSpan rearInputAge = TimeSpan.MaxValue;
                     bool hasRearAge = sourceIsRunning && inputSource!.TryGetLatest(out _, out rearInputAge);
+                    if (sourceIsRunning && !hasRearAge)
+                        rearInputAge = Stopwatch.GetElapsedTime(lastControlTicks, loopTicks);
                     if (rearButtonMapper.HasPendingAction && (!sourceIsRunning ||
-                        (hasRearAge && rearInputAge > TimeSpan.FromMilliseconds(100))))
+                        rearInputAge > TimeSpan.FromMilliseconds(100)))
                     {
                         GamepadState pendingGapRelease;
                         bool releaseNeeded = !sourceIsRunning
@@ -655,14 +656,23 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                     ref lastMotionUpdate,
                     ref filteredMotionState);
                 GamepadState physicalControls = continuous;
-                continuous = faceButtonMapper.Apply(continuous, Volatile.Read(ref faceButtonConfiguration).ForMode(profile.Mode));
+                var bindings = Volatile.Read(ref mappings);
+                var keyProfile = bindings.Keys.ForMode(profile.Mode);
                 if (inputSource?.IsRunning == true && age <= TimeSpan.FromMilliseconds(100))
-                    continuous = rearButtonMapper.Apply(continuous, profile.Mode,
-                        Volatile.Read(ref rearButtonConfiguration), loopTicks);
+                {
+                    // Re-publishing a cached packet cannot advance a gesture.
+                    if (state.SourceTimestampTicks > 0) lastControlTicks = state.SourceTimestampTicks;
+                    else if (!reusedState || lastControlTicks == 0) lastControlTicks = loopTicks;
+                    continuous = faceButtonMapper.ApplyWithRear(continuous, profile.Mode,
+                        keyProfile, rearButtonMapper, bindings.Extra, lastControlTicks);
+                }
                 else if (inputSource?.IsRunning == true && rearButtonMapper.HasPendingAction)
                     rearButtonMapper.TryHandleInputGap(age, out continuous);
                 else
+                {
+                    continuous = faceButtonMapper.Apply(continuous, keyProfile, profile.Mode);
                     rearButtonMapper.Reset();
+                }
                 packetSourceState = continuous;
                 packet = MapInputPacket(
                     continuous,

@@ -20,6 +20,15 @@ public static class Pro2BleRumblePacketEncoder
         out bool active,
         out string error,
         double gain = 1.0)
+        => TryEncodeRaw02(report, packetId, packet, out active, out error, new RumbleGainProfile(gain));
+
+    public static bool TryEncodeRaw02(
+        ReadOnlySpan<byte> report,
+        byte packetId,
+        Span<byte> packet,
+        out bool active,
+        out string error,
+        RumbleGainProfile gain)
     {
         active = false;
         error = "";

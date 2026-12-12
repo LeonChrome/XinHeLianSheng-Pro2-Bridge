@@ -87,11 +87,26 @@ public sealed partial class ExperimentSession:IAsyncDisposable
     public double InputHz=>inputPaused?0:(source as IGamepadInputRateSource)?.CurrentParsedRateHz??0;
     public GamepadState? LatestState {get{if(source!=null&&source.TryGetLatest(out var state,out var age)&&age.TotalMilliseconds<500)return state;return null;}}
     public string Firmware=>source is Pro2BleInputSource ble?Pro2DevicePresentation.Firmware(ble.FirmwareInfo,ble.IsTransportConnected):"未读取";
-    private double rumbleGain=1;
+    private RumbleGainProfile rumbleProfile=RumbleGainProfile.Unity;
+    private readonly object rumbleProfileGate=new();
+    public RumbleGainProfile RumbleProfile
+    {
+        get=>Volatile.Read(ref rumbleProfile);
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            lock(rumbleProfileGate)
+            {
+                Volatile.Write(ref rumbleProfile,value);
+                PhysicalSource?.SetRumbleGain(value);
+                if(source is Pro2BleInputSource ble)ble.SetRumbleGain(value);
+            }
+        }
+    }
     public double RumbleGain
     {
-        get=>Volatile.Read(ref rumbleGain);
-        set{Volatile.Write(ref rumbleGain,double.IsFinite(value)?Math.Clamp(value,0,3):1);PhysicalSource?.SetRumbleGain(rumbleGain);if(source is Pro2BleInputSource ble)ble.SetRumbleGain(rumbleGain);}
+        get=>RumbleProfile.Master;
+        set=>RumbleProfile=new RumbleGainProfile(value);
     }
     public string Summary=>SourceMetrics;
     public string State
@@ -186,7 +201,13 @@ public sealed partial class ExperimentSession:IAsyncDisposable
         var lease=new Semaphore(1,1,@"Local\PRO2UsbRelayInput_"+key);
         if(!lease.WaitOne(0)){lease.Dispose();throw new IOException("这只 USB 手柄已由另一个实验窗口持有。");}
         inputLease=lease;
-        try{var physical=new NintendoPhysicalInputSource(device,Log);physical.SetRumbleGain(RumbleGain);source=physical;await physical.ConnectAsync(token).ConfigureAwait(false);physical.PrepareForConsumerSession();}
+        try
+        {
+            var physical=new NintendoPhysicalInputSource(device,Log);
+            lock(rumbleProfileGate){physical.SetRumbleGain(rumbleProfile);source=physical;}
+            await physical.ConnectAsync(token).ConfigureAwait(false);
+            physical.PrepareForConsumerSession();
+        }
         catch{if(source!=null)await source.DisposeAsync();source=null;ReleaseInputLease();throw;}
         upstreamUsbInput=device.Kind is NintendoInputKind.Pro1Usb or NintendoInputKind.Pro2Usb;
         Log("[USB_BASELINE] "+SourceMetrics);
@@ -199,7 +220,8 @@ public sealed partial class ExperimentSession:IAsyncDisposable
     public async Task ConnectBleAsync(CancellationToken token)
     {
         if(source!=null)throw new InvalidOperationException("本轮已有实体输入。");
-        var ble=new Pro2BleInputSource();ble.SetRumbleGain(RumbleGain);source=ble;
+        var ble=new Pro2BleInputSource();
+        lock(rumbleProfileGate){ble.SetRumbleGain(rumbleProfile);source=ble;}
         try{await ble.StartAsync(new Progress<string>(Log),token).ConfigureAwait(false);if(!ble.IsRunning)throw new IOException("Pro2 BLE 输入未建立："+ble.Status);ble.PrepareForConsumerSession();}
         catch{await ble.DisposeAsync();source=null;throw;}
         Log("[BLE_RELAY_INPUT] "+SourceMetrics);producerTask=Task.Run(()=>ProduceAsync(lifetime.Token));

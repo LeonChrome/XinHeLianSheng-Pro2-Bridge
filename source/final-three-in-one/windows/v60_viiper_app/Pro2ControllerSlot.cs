@@ -63,6 +63,7 @@ public sealed partial class Pro2ControllerSlot : INotifyPropertyChanged
     public Pro2BleInputSource InputSource { get; }
     public SlotInputRouter ActiveInput { get; }
     private NintendoPhysicalInputSource? physicalInput;
+    private string lastReservation="";
     public NintendoPhysicalInputSource? PhysicalInput
     {
         get => physicalInput;
@@ -70,6 +71,9 @@ public sealed partial class Pro2ControllerSlot : INotifyPropertyChanged
     }
     public CancellationTokenSource? PhysicalReconnectCts { get; set; }
     public Task? PhysicalReconnectTask { get; set; }
+    internal string ReservedPhysicalId => PhysicalInput is { } source &&
+        (source.IsRunning || source.IsReadingNfc || PhysicalReconnectTask is { IsCompleted:false })
+        ? source.Device.PhysicalId : "";
     public ViiperBridgeSession? Session { get; set; }
     public CancellationTokenSource? AutoReconnectCts { get; set; }
     public Task? AutoReconnectTask { get; set; }
@@ -207,10 +211,30 @@ public sealed partial class Pro2ControllerSlot : INotifyPropertyChanged
         }
     }
     public string OptimizationSummary => PhysicalInput != null ? "使用实体 HID 原生报告频率" : InputSource.CompatibilityOptimizationSummary;
-    public string DisplayStatus => IsSleeping ? Status : Session?.OutputHealth is { State: not VirtualOutputState.Ready and not VirtualOutputState.Stopped } health
-        ? health.Summary : PhysicalInput != null ? PhysicalInput.Status : InputSource.IsRunning
-        ? InputSource.IsCompatibilityOptimizationRunning ? OptimizationSummary : "已连接 · 输入、震动与重连独立运行"
-        : Status.StartsWith("真实 Pro2 BLE", StringComparison.Ordinal) ? "未连接 · 等待重连" : Status;
+    public string DisplayStatus
+    {
+        get
+        {
+            if (IsSleeping) return Status;
+            if (Session?.OutputHealth is { State: not VirtualOutputState.Ready and not VirtualOutputState.Stopped } health)
+                return health.Summary;
+            if (PhysicalInput is { } physical)
+            {
+                if (physical.IsReadingNfc) return "正在读取 NFC";
+                if (!physical.IsRunning && PhysicalReconnectTask is { IsCompleted:false })
+                    return "实体输入离线，等待原手柄重新连接";
+                if (physical.IsRunning && !VirtualDeviceRunning) return "实体输入已连接，游戏输出未启动";
+                return physical.Status;
+            }
+            if (!InputSource.IsRunning)
+                return Status.StartsWith("真实 Pro2 BLE", StringComparison.Ordinal)
+                    ? AutoReconnectEnabled ? "未连接 · 等待重连" : "未连接" : Status;
+            if (InputSource.IsCompatibilityOptimizationRunning) return OptimizationSummary;
+            if (!InputSource.IsGameplayReady) return "蓝牙已连接，等待输入达标";
+            if (!VirtualDeviceRunning) return "蓝牙已连接，游戏输出未启动";
+            return AutoReconnectEnabled ? "已连接 · 自动重连已启用" : "已连接";
+        }
+    }
     public string DiagnosticSummary
     {
         get
@@ -227,6 +251,12 @@ public sealed partial class Pro2ControllerSlot : INotifyPropertyChanged
 
     public void RefreshFromSource()
     {
+        string reservation=ReservedPhysicalId;
+        if (!string.Equals(lastReservation,reservation,StringComparison.OrdinalIgnoreCase))
+        {
+            lastReservation=reservation;
+            OnPropertyChanged(nameof(ReservedPhysicalId));
+        }
         ConnectedAddress = PhysicalInput?.Device.PhysicalId ?? InputSource.ConnectedAddress;
         if (ActiveInput.IsRunning) Status = ActiveInput.Status;
         OnPropertyChanged(nameof(Headline));
@@ -237,7 +267,10 @@ public sealed partial class Pro2ControllerSlot : INotifyPropertyChanged
         OnPropertyChanged(nameof(DiagnosticSummary));
         OnPropertyChanged(nameof(NeedsConfigurationRepair));
         OnPropertyChanged(nameof(CanRepairConfiguration));
-        RefreshConnectionChoice();
+        // Configuration setters already invalidate the selector. A telemetry tick
+        // only needs to update it on source replacement or a change in NFC busy state.
+        if (!ReferenceEquals(lastChoiceDevice,PhysicalInput?.Device) || lastChoiceCanChange!=CanChangeConnection)
+            RefreshConnectionChoice();
     }
 
     public async Task StopAutoReconnectAsync()

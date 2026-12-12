@@ -12,12 +12,12 @@ public sealed partial class MainViewModel
     private readonly HashSet<string> rearDirtyModes = new();
     private string rearEditingMode = "Xbox", rearSettingsStatus = "";
     private int selectedRearIndex;
-    public IReadOnlyList<string> RearModes { get; } = ["Xbox", "PS5", "Pro1"];
+    public IReadOnlyList<string> RearModes { get; } = ["Pro2", "Pro1", "Xbox", "PS5"];
     public string RearEditingMode
     {
         get => rearEditingMode;
-        set { if (!RearModes.Contains(value) || rearEditingMode == value) return; rearEditingMode = value; RearSettingsStatus = ""; RefreshRearSelection(); OnPropertyChanged();
-            OnPropertyChanged(nameof(RearEditors)); OnPropertyChanged(nameof(SelectedRearIndex)); OnPropertyChanged(nameof(SelectedRearEditor)); OnPropertyChanged(nameof(RearDraftStatus)); }
+        set { if (!RearModes.Contains(value) || rearEditingMode == value) return; rearEditingMode = value; FaceEditingMode = ModeForRear(value); RearSettingsStatus = ""; RefreshRearSelection(); OnPropertyChanged();
+            OnPropertyChanged(nameof(RearEditors)); OnPropertyChanged(nameof(SelectedRearIndex)); OnPropertyChanged(nameof(SelectedRearEditor)); RefreshRearDraftStatus(); }
     }
     public ObservableCollection<RearButtonEditor> RearEditors => rearEditors[rearEditingMode];
     public int SelectedRearIndex
@@ -38,9 +38,11 @@ public sealed partial class MainViewModel
     }
     public string RearSettingsStatus
     { get => rearSettingsStatus; private set { rearSettingsStatus = value; OnPropertyChanged(); } }
-    public string RearDraftStatus => rearDirtyModes.Contains(RearEditingMode) ? "未保存 · 切换保留草稿" : "已保存";
+    public bool HasRearDraft => rearDirtyModes.Contains(RearEditingMode);
+    public string RearDraftStatus => HasRearDraft ? "未保存 · 切换保留草稿" : "已保存";
     public ICommand ApplyRearButtonsCommand { get; private set; } = null!;
     public ICommand ResetRearButtonsCommand { get; private set; } = null!;
+    public ICommand DiscardRearDraftCommand { get; private set; } = null!;
     public ICommand SelectRearButtonCommand { get; private set; } = null!;
     public ICommand CancelRearButtonsCommand { get; private set; } = null!;
     private void RefreshRearSelection()
@@ -50,9 +52,17 @@ public sealed partial class MainViewModel
 
     private void InitializeRearButtonSettings()
     {
+        rearEditingMode = Pro2SlotModes.FromKey(userSettings.SelectedModeKey).Mode switch
+        {
+            ViiperVirtualMode.DualSenseLike => "PS5",
+            ViiperVirtualMode.Pro1 => "Pro1",
+            ViiperVirtualMode.Pro2 => "Pro2",
+            _ => "Xbox"
+        };
         var config = userSettings.RearButtons.Normalize();
         rearEditors["Xbox"] = MakeRearEditors(false, config.Xbox);
         rearEditors["PS5"] = MakeRearEditors(true, config.Ps5);
+        rearEditors["Pro2"] = MakeRearEditors(false, config.Pro2, true);
         rearEditors["Pro1"] = MakeRearEditors(false, config.Pro1, true);
         foreach (string mode in RearModes) TrackRearDraft(mode);
         RefreshRearSelection();
@@ -68,12 +78,39 @@ public sealed partial class MainViewModel
         });
         ResetRearButtonsCommand = new RelayCommand(_ =>
         {
-            rearEditors[RearEditingMode] = MakeRearEditors(RearEditingMode == "PS5", new(), RearEditingMode == "Pro1");
-            TrackRearDraft(RearEditingMode); rearDirtyModes.Add(RearEditingMode); OnPropertyChanged(nameof(RearDraftStatus));
-            RefreshRearSelection();
-            OnPropertyChanged(nameof(RearEditors)); OnPropertyChanged(nameof(SelectedRearIndex)); OnPropertyChanged(nameof(SelectedRearEditor));
-            RearSettingsStatus = "已重置当前配置；点击保存生效。";
+            LoadRearDraft(new(), dirty: true);
+            RearSettingsStatus = $"已重置 {RearEditingMode} 的三个按键，保存后生效。";
         });
+        DiscardRearDraftCommand = new RelayCommand(_ =>
+        {
+            if (!HasRearDraft) return;
+            LoadRearDraft(SavedRearProfile, dirty: false);
+            RearSettingsStatus = $"已恢复 {RearEditingMode} 上次保存的配置。";
+        });
+    }
+    private RearButtonProfile SavedRearProfile => RearEditingMode switch
+    {
+        "PS5" => userSettings.RearButtons.Ps5,
+        "Pro1" => userSettings.RearButtons.Pro1,
+        "Pro2" => userSettings.RearButtons.Pro2,
+        _ => userSettings.RearButtons.Xbox
+    };
+    private void LoadRearDraft(RearButtonProfile profile, bool dirty)
+    {
+        rearEditors[RearEditingMode] = MakeRearEditors(RearEditingMode == "PS5", profile, RearEditingMode is "Pro1" or "Pro2");
+        TrackRearDraft(RearEditingMode);
+        if (dirty) rearDirtyModes.Add(RearEditingMode); else rearDirtyModes.Remove(RearEditingMode);
+        RefreshRearDraftStatus();
+        RefreshRearSelection();
+        OnPropertyChanged(nameof(RearEditors));
+        OnPropertyChanged(nameof(SelectedRearIndex));
+        OnPropertyChanged(nameof(SelectedRearEditor));
+    }
+    private void RefreshRearDraftStatus()
+    {
+        OnPropertyChanged(nameof(RearDraftStatus));
+        OnPropertyChanged(nameof(HasRearDraft));
+        RefreshMappingControls();
     }
     private static ObservableCollection<RearButtonEditor> MakeRearEditors(bool ps5, RearButtonProfile profile, bool nintendo = false) =>
         [new("左背键 · GL", ps5, profile.Left, nintendo), new("右背键 · GR", ps5, profile.Right, nintendo),
@@ -82,46 +119,47 @@ public sealed partial class MainViewModel
     {
         foreach (var editor in rearEditors[mode]) editor.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(RearButtonEditor.IsSelected)) return;
-            rearDirtyModes.Add(mode);
-            if (RearEditingMode == mode) { RearSettingsStatus = ""; OnPropertyChanged(nameof(RearDraftStatus)); }
+            if (e.PropertyName != nameof(RearButtonEditor.ActionSummary)) return;
+            if (!rearEditors[mode].Contains(editor)) return;
+            bool changed = rearDirtyModes.Add(mode);
+            if (RearEditingMode == mode)
+            {
+                if (RearSettingsStatus.Length != 0) RearSettingsStatus = "";
+                if (changed) RefreshRearDraftStatus();
+            }
         };
     }
 
-    private void ApplyRearButtonSettings()
+    private void ApplyRearButtonSettings() => CommitLayout(null);
+
+    private bool TryCaptureRearDraft(out RearButtonProfile profile, out bool incomplete)
     {
-        if (Busy) { RearSettingsStatus = "请等待连接或模式切换完成后再保存。"; return; }
+        profile = SavedRearProfile;
         // Save only the visible profile. Invalid drafts in another mode must
         // neither block this save nor silently replace that mode's live mapping.
         var bindings = new List<RearButtonBinding>();
+        var saved = SavedRearProfile;
+        RearButtonBinding[] previousBindings = [saved.Left, saved.Right, saved.C];
+        incomplete = false;
         foreach (var editor in RearEditors)
         {
             if (!editor.TryBuild(out var binding, out string error))
-            { RearSettingsStatus = RearEditingMode + " · " + error; return; }
+            {
+                SelectedRearEditor = editor;
+                EditingExtra = true;
+                RearSettingsStatus = RearEditingMode + " · " + error;
+                return false;
+            }
+            if (!binding.Enabled && editor.IsSequence && binding.Steps.Length != editor.Steps.Count)
+            {
+                // Allow disabling immediately, but do not overwrite an intact macro with
+                // a partial edit. Keep that edit in memory so the user can correct it.
+                binding = previousBindings[bindings.Count] with { Enabled = false };
+                incomplete = true;
+            }
             bindings.Add(binding);
         }
-        var profile = new RearButtonProfile { Left = bindings[0], Right = bindings[1], C = bindings[2] };
-        var config = RearEditingMode switch
-        {
-            "PS5" => userSettings.RearButtons with { Ps5 = profile },
-            "Pro1" => userSettings.RearButtons with { Pro1 = profile },
-            _ => userSettings.RearButtons with { Xbox = profile }
-        };
-        config = config.Normalize();
-        var previous = userSettings.RearButtons;
-        try
-        {
-            userSettings.RearButtons = config;
-            if (!previewOnly) userSettings.Save();
-        }
-        catch (Exception ex)
-        { userSettings.RearButtons = previous; RearSettingsStatus = "保存失败：" + FirstLine(ex.Message); return; }
-        session?.SetRearButtons(config);
-        foreach (var slot in pro2Slots) slot.Session?.SetRearButtons(config);
-        rearDirtyModes.Remove(RearEditingMode); OnPropertyChanged(nameof(RearDraftStatus));
-        RearSettingsStatus = "已保存并应用。";
-        AppendLog("[REAR_BUTTONS] profile=" + RearEditingMode + " applied=true scheduling=fresh_source_frames_only");
-        if (RearEditingMode == "PS5")
-            AppendLog($"[PS5_TOUCH_CONFIG] GL={profile.Left.TouchGesture} GR={profile.Right.TouchGesture} C={profile.C.TouchGesture} single_finger=true gestures_in_sequences=true repeat_only_when_selected=true");
+        profile = new RearButtonProfile { Left = bindings[0], Right = bindings[1], C = bindings[2] }.Normalize();
+        return true;
     }
 }

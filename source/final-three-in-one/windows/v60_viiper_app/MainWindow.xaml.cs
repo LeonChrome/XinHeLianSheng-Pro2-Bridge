@@ -101,6 +101,20 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog(this) == true) await vm.SelectUsbipPathAsync(dialog.FileName);
     }
+    private InputMonitorWindow? monitor;
+    private void OpenMonitor_Click(object sender, RoutedEventArgs e)
+    {
+        if (monitor != null)
+        {
+            if (monitor.WindowState == WindowState.Minimized) monitor.WindowState = WindowState.Normal;
+            monitor.Activate();
+            return;
+        }
+        if (DataContext is not MainViewModel vm) return;
+        monitor = new InputMonitorWindow(vm) { Owner = this };
+        monitor.Closed += (_, _) => monitor = null;
+        monitor.Show();
+    }
     private ManualConnectWindow? manualConnectWindow;
     private EnvironmentInfoWindow? environmentInfoWindow;
     private GameGlyphWindow? gameGlyphWindow;
@@ -118,6 +132,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        InputBindings.Add(new System.Windows.Input.KeyBinding(new RelayCommand(_ => OpenMonitor_Click(this, new RoutedEventArgs())),
+            System.Windows.Input.Key.T, System.Windows.Input.ModifierKeys.Control));
         BluetoothOutputButton.Visibility=WirelessRelayRuntime.IsAvailable?Visibility.Visible:Visibility.Collapsed;
         DataContext = new MainViewModel(IsUiSmokeRun());
         presentationTimer.Tick += (_, _) =>
@@ -126,6 +142,7 @@ public partial class MainWindow : Window
         };
         IsVisibleChanged += (_, _) =>
         {
+            if (!IsVisible) monitor?.Close();
             UpdatePresentationRefresh();
         };
         if (DataContext is MainViewModel viewModel)
@@ -654,5 +671,4 @@ public partial class MainWindow : Window
         ref int value,
         int valueSize);
 }
-
 

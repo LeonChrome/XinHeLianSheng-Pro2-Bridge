@@ -74,11 +74,12 @@ public sealed record RearButtonConfiguration
 {
     public RearButtonProfile Xbox { get; init; } = new();
     public RearButtonProfile Ps5 { get; init; } = new();
+    public RearButtonProfile Pro2 { get; init; } = new();
     public RearButtonProfile Pro1 { get; init; } = new();
     public RearButtonConfiguration Normalize() => new()
     {
         Xbox = (Xbox ?? new()).Normalize(), Ps5 = (Ps5 ?? new()).Normalize(),
-        Pro1 = (Pro1 ?? new()).Normalize()
+        Pro1 = (Pro1 ?? new()).Normalize(), Pro2 = (Pro2 ?? new()).Normalize()
     };
     public RearButtonProfile? ForMode(ViiperVirtualMode mode) => mode switch
     {
@@ -86,7 +87,16 @@ public sealed record RearButtonConfiguration
         ViiperVirtualMode.DualSenseLike or
             ViiperVirtualMode.DualSenseProfessionalImuTest => Ps5,
         ViiperVirtualMode.Pro1 => Pro1,
-        _ => null // Native Pro2 controls, including GL/GR, are never remapped here.
+        ViiperVirtualMode.Pro2 => Pro2,
+        _ => null
+    };
+    public RearButtonConfiguration WithMode(ViiperVirtualMode mode, RearButtonProfile profile) => mode switch
+    {
+        ViiperVirtualMode.Pro2 => this with { Pro2 = profile },
+        ViiperVirtualMode.Pro1 => this with { Pro1 = profile },
+        ViiperVirtualMode.Xbox => this with { Xbox = profile },
+        ViiperVirtualMode.DualSenseLike => this with { Ps5 = profile },
+        _ => throw new ArgumentOutOfRangeException(nameof(mode))
     };
 }
 
@@ -98,11 +108,12 @@ public sealed record RearButtonConfiguration
 public sealed class RearButtonMapper
 {
     private readonly Channel left = new(), right = new(), c = new();
+    private readonly Ps5StandardTouch standardTouch = new();
     private RearButtonConfiguration? current;
     private ViiperVirtualMode currentMode;
     private long lastTicks;
     private GamepadState? lastPhysical;
-    private GamepadButtons lastMapped;
+    private GamepadButtons lastMapped, lastNativeExtras;
     private bool lastTouchActive;
     private int touchOwner = -1;
     private ulong touchStarts, touchReleases, touchSuppressed;
@@ -111,6 +122,7 @@ public sealed class RearButtonMapper
     public void Reset()
     {
         current = null; lastTicks = 0; left.Reset(); right.Reset(); c.Reset(); lastPhysical = null; lastMapped = GamepadButtons.None;
+        standardTouch.Reset(); lastNativeExtras = GamepadButtons.None;
         lastTouchActive = false; touchOwner = -1;
     }
 
@@ -125,6 +137,7 @@ public sealed class RearButtonMapper
         if (profile?.Left.Enabled == true) release.Buttons &= ~GamepadButtons.PaddleLeft;
         if (profile?.Right.Enabled == true) release.Buttons &= ~GamepadButtons.PaddleRight;
         if (profile?.C.Enabled == true) release.Buttons &= ~GamepadButtons.Aux;
+        release.Buttons |= lastNativeExtras;
         Reset();
         return needed;
     }
@@ -148,15 +161,18 @@ public sealed class RearButtonMapper
         if (profile?.Left.Enabled == true) release.Buttons &= ~GamepadButtons.PaddleLeft;
         if (profile?.Right.Enabled == true) release.Buttons &= ~GamepadButtons.PaddleRight;
         if (profile?.C.Enabled == true) release.Buttons &= ~GamepadButtons.Aux;
-        release.Buttons |= held;
+        release.Buttons |= held | lastNativeExtras;
         if ((held & GamepadButtons.L2) != 0) release.L2 = GamepadState.TriggerMax;
         if ((held & GamepadButtons.R2) != 0) release.R2 = GamepadState.TriggerMax;
         lastMapped = held; lastTouchActive = false; touchOwner = -1;
         return needed;
     }
 
-    private GamepadButtons SuspendChannelsForGap(bool keepHolds) =>
-        left.SuspendForGap(keepHolds) | right.SuspendForGap(keepHolds) | c.SuspendForGap(keepHolds);
+    private GamepadButtons SuspendChannelsForGap(bool keepHolds)
+    {
+        standardTouch.Reset();
+        return left.SuspendForGap(keepHolds) | right.SuspendForGap(keepHolds) | c.SuspendForGap(keepHolds);
+    }
 
     public static bool ProfilesEquivalent(RearButtonProfile? a, RearButtonProfile? b) =>
         ReferenceEquals(a, b) || (a != null && b != null && BindingEquivalent(a.Left, b.Left) &&
@@ -176,14 +192,19 @@ public sealed class RearButtonMapper
     }
 
     public GamepadState Apply(GamepadState physical, ViiperVirtualMode mode,
-        RearButtonConfiguration configuration, long ticks)
+        RearButtonConfiguration configuration, long ticks) =>
+        Apply(physical, mode, configuration, ticks, GamepadButtons.None, null, GamepadButtons.None);
+
+    internal GamepadState Apply(GamepadState physical, ViiperVirtualMode mode,
+        RearButtonConfiguration configuration, long ticks, GamepadButtons nativeExtras,
+        FaceButtonProfile? gestureProfile, GamepadButtons gestureDown)
     {
         var profile = configuration.ForMode(mode);
         bool profileChanged = !ReferenceEquals(current, configuration) &&
             !ProfilesEquivalent(current?.ForMode(currentMode), profile);
         if (profileChanged || currentMode != mode || ticks < lastTicks)
         {
-            left.Reset(); right.Reset(); c.Reset();
+            left.Reset(); right.Reset(); c.Reset(); standardTouch.Reset();
             touchOwner = -1;
         }
         else if (current != null && ticks - lastTicks > Stopwatch.Frequency / 10)
@@ -194,9 +215,11 @@ public sealed class RearButtonMapper
         current = configuration; currentMode = mode;
         lastTicks = ticks;
         lastPhysical = physical;
+        lastNativeExtras = nativeExtras;
         lastMapped = GamepadButtons.None;
         lastTouchActive = false;
-        if (profile == null || (!profile.Left.Enabled && !profile.Right.Enabled && !profile.C.Enabled))
+        if (profile == null || (!profile.Left.Enabled && !profile.Right.Enabled && !profile.C.Enabled &&
+            nativeExtras == GamepadButtons.None && gestureProfile == null && !standardTouch.HasPending))
             return physical;
         bool ps5 = mode is ViiperVirtualMode.DualSenseLike or ViiperVirtualMode.DualSenseProfessionalImuTest;
         GamepadButtons mapped = left.Get(profile.Left, physical.IsPressed(GamepadButtons.PaddleLeft), ticks, ps5) |
@@ -214,12 +237,15 @@ public sealed class RearButtonMapper
                 else if (r.Started) touchOwner = 1;
                 else if (center.Started) touchOwner = 2;
             }
+            var key = standardTouch.Sample(gestureProfile, gestureDown, ticks,
+                touchOwner < 0 && !physical.Ps5Touch.Active, ref touchSuppressed);
+            if (key.Started) touchOwner = 3;
             if (l.Started && touchOwner != 0) touchSuppressed++;
             if (r.Started && touchOwner != 1) touchSuppressed++;
             if (center.Started && touchOwner != 2) touchSuppressed++;
             if (touchOwner >= 0)
             {
-                var frame = touchOwner == 0 ? l : touchOwner == 1 ? r : center;
+                var frame = touchOwner switch { 0 => l, 1 => r, 2 => center, _ => key };
                 touch = frame.Point;
                 if (frame.Started) touchStarts++;
                 if (!touch.Active) { touchReleases++; touchOwner = -1; }
@@ -239,7 +265,7 @@ public sealed class RearButtonMapper
         if (profile.Left.Enabled) buttons &= ~GamepadButtons.PaddleLeft;
         if (profile.Right.Enabled) buttons &= ~GamepadButtons.PaddleRight;
         if (profile.C.Enabled) buttons &= ~GamepadButtons.Aux;
-        buttons |= mapped;
+        buttons |= mapped | nativeExtras;
         if (buttons == physical.Buttons && touch == physical.Ps5Touch &&
             ((mapped & GamepadButtons.L2) == 0 || physical.L2 == GamepadState.TriggerMax) &&
             ((mapped & GamepadButtons.R2) == 0 || physical.R2 == GamepadState.TriggerMax)) return physical;

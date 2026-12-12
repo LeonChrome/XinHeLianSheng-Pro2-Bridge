@@ -42,6 +42,9 @@ public sealed partial class Pro2ControllerSlot
     private ControllerInputKind selectedInputKind;
     private string selectedPhysicalId="";
     private NintendoHidDevice? selectedPhysicalDevice;
+    private int? reservedBySlot;
+    private NintendoHidDevice? lastChoiceDevice;
+    private bool lastChoiceCanChange;
     private string lastConnectionError="";
     public string LastConnectionError { get=>lastConnectionError; set { if(lastConnectionError==value)return;lastConnectionError=value;OnPropertyChanged(); } }
     public IReadOnlyList<ControllerInputOption> InputOptions => ControllerInputConfiguration.Options;
@@ -53,7 +56,8 @@ public sealed partial class Pro2ControllerSlot
         {
             if(connectionDispatcher!=null&&!connectionDispatcher.CheckAccess()) { connectionDispatcher.Invoke(()=>SelectedInputKind=value); return; }
             if(!Enum.IsDefined(value) || selectedInputKind==value) return;
-            selectedInputKind=value; selectedPhysicalId=""; selectedPhysicalDevice=null;
+            selectedInputKind=value; selectedPhysicalId=""; selectedPhysicalDevice=null; reservedBySlot=null;
+            LastConnectionError="";
             PhysicalDeviceChoices.Clear(); OnPropertyChanged(); OnPropertyChanged(nameof(SelectedPhysicalDevice));
             OnPropertyChanged(nameof(InputConfiguration));
             RefreshConnectionChoice();
@@ -69,7 +73,12 @@ public sealed partial class Pro2ControllerSlot
             if(Equals(selectedPhysicalDevice,value)) return;
             string previousId=selectedPhysicalId;
             selectedPhysicalDevice=value;
-            if(value!=null) selectedPhysicalId=value.PhysicalId;
+            if(value!=null)
+            {
+                selectedPhysicalId=value.PhysicalId;
+                reservedBySlot=null;
+                if(!string.Equals(previousId,selectedPhysicalId,StringComparison.OrdinalIgnoreCase)) LastConnectionError="";
+            }
             OnPropertyChanged();
             if(previousId!=selectedPhysicalId) OnPropertyChanged(nameof(InputConfiguration));
             RefreshConnectionChoice();
@@ -87,28 +96,45 @@ public sealed partial class Pro2ControllerSlot
         PhysicalInput!=null && IsPhysicalInputSelected && selectedPhysicalId.Length>0 && !string.Equals(PhysicalInput.Device.PhysicalId,selectedPhysicalId,StringComparison.OrdinalIgnoreCase);
     public string InputChoiceHint => selectedInputKind switch
     {
-        ControllerInputKind.Pro2Ble=>"开启 Pro2 配对广播后连接，无需先在 Windows 配对。",
-        ControllerInputKind.Pro2Usb=>"使用 USB 数据线；先退出 Steam，接入助手后再启动 Steam。",
-        ControllerInputKind.Pro1Bluetooth=>"先在 Windows 蓝牙设置配对 Pro Controller，再刷新列表并连接。",
+        ControllerInputKind.Pro2Ble=>"按住配对键，指示灯滚动后点击连接。",
+        ControllerInputKind.Pro2Usb=>"用 USB 数据线连接手柄，连接成功后再打开 Steam。",
+        ControllerInputKind.Pro1Bluetooth=>"在 Windows 配对 Pro Controller，刷新后连接。",
         _=>"使用 USB 数据线，刷新后选择实体 Pro1。"
     };
-    public string DeviceChoiceHint => !IsPhysicalInputSelected || PhysicalDeviceChoices.Count>0 ? "" : selectedPhysicalId.Length>0 ?
-        "尚未发现上次选择的手柄；接入后刷新，或选择另一只。" : "尚未发现此类手柄，检查连接后刷新。";
+    public string DeviceChoiceHint => !IsPhysicalInputSelected || SelectedPhysicalDevice!=null ? "" :
+        reservedBySlot is int owner ? $"手柄 {owner} 正在使用或等待这台设备。请先暂停该连接，或选择其他设备。" :
+        selectedPhysicalId.Length>0 ? "未找到上次选择的手柄。接入后刷新，或手动选择另一只。" :
+        PhysicalDeviceChoices.Count>0 ? "请选择要连接的实体手柄。" : "未发现可用手柄，请检查连接后刷新。";
     public string InputConnectionSummary => InputChoicePending ? "待应用："+InputChoiceLabel+" · 点击连接后生效" :
         "当前输入："+(PhysicalInput!=null ? PhysicalInput.Device.SelectionLabel : "Pro2 · 无线");
     public void LoadInputConfiguration(ControllerInputConfiguration value)
     {
         if(connectionDispatcher!=null&&!connectionDispatcher.CheckAccess()) { connectionDispatcher.Invoke(()=>LoadInputConfiguration(value)); return; }
         selectedInputKind=value.Kind; selectedPhysicalId=value.PhysicalId;
+        selectedPhysicalDevice=null; reservedBySlot=null; LastConnectionError="";
+        PhysicalDeviceChoices.Clear(); OnPropertyChanged(nameof(SelectedPhysicalDevice));
         OnPropertyChanged(nameof(SelectedInputKind)); RefreshConnectionChoice();
     }
-    public void UpdateDeviceChoices(IEnumerable<NintendoHidDevice> devices)
+    public void UpdateDeviceChoices(IEnumerable<NintendoHidDevice> devices, IReadOnlyList<Pro2ControllerSlot>? slots = null)
     {
         if(connectionDispatcher!=null&&!connectionDispatcher.CheckAccess())
-        { var snapshot=devices.ToArray();connectionDispatcher.Invoke(()=>UpdateDeviceChoices(snapshot));return; }
+        { var snapshot=devices.ToArray();connectionDispatcher.Invoke(()=>UpdateDeviceChoices(snapshot,slots));return; }
         string previousId=selectedPhysicalId;
-        var matches=devices.Where(d=>ControllerInputConfiguration.FromPhysical(d.Kind)==selectedInputKind).ToArray();
-        PhysicalDeviceChoices.Clear(); foreach(var d in matches) PhysicalDeviceChoices.Add(d);
+        // An unplugged device is still assigned while its reconnect loop is waiting.
+        // A saved preference alone must not prevent another slot from taking it.
+        var reserved=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+        if(slots!=null)
+            foreach(var other in slots)
+                if(other.Index!=Index && other.ReservedPhysicalId is { Length:>0 } id)
+                    reserved.TryAdd(id,other.Index);
+        var matching=devices.Where(d=>ControllerInputConfiguration.FromPhysical(d.Kind)==selectedInputKind).ToArray();
+        var matches=matching.Where(d=>!reserved.ContainsKey(d.PhysicalId)).ToArray();
+        reservedBySlot=reserved.TryGetValue(previousId,out int owner) ? owner :
+            previousId.Length==0 && matches.Length==0 && matching.Length==1 ? reserved[matching[0].PhysicalId] : null;
+        if(!PhysicalDeviceChoices.SequenceEqual(matches))
+        {
+            PhysicalDeviceChoices.Clear(); foreach(var d in matches) PhysicalDeviceChoices.Add(d);
+        }
         selectedPhysicalDevice=matches.FirstOrDefault(d=>string.Equals(d.PhysicalId,selectedPhysicalId,StringComparison.OrdinalIgnoreCase));
         if(selectedPhysicalDevice==null && selectedPhysicalId.Length==0 && matches.Length==1)
         { selectedPhysicalDevice=matches[0]; selectedPhysicalId=matches[0].PhysicalId; }
@@ -118,6 +144,8 @@ public sealed partial class Pro2ControllerSlot
     }
     public void RefreshConnectionChoice()
     {
+        lastChoiceDevice=PhysicalInput?.Device;
+        lastChoiceCanChange=CanChangeConnection;
         foreach(string name in new[]{nameof(IsPhysicalInputSelected),nameof(IsPro1WirelessSelected),nameof(IsBleInputSelected),nameof(CanOptimizeBleInput),nameof(CanChangeConnection),
             nameof(InputChoiceLabel),nameof(InputChoiceHint),nameof(DeviceChoiceHint),nameof(InputChoicePending),nameof(InputConnectionSummary)}) OnPropertyChanged(name);
     }

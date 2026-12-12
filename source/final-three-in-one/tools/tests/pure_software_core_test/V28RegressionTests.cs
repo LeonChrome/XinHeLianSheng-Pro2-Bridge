@@ -60,7 +60,9 @@ internal static class V28RegressionTests
         var config=new FaceButtonConfiguration().WithMode(ViiperVirtualMode.Xbox,names);
         var roundTrip=JsonSerializer.Deserialize<FaceButtonConfiguration>(JsonSerializer.Serialize(config))!.Normalize();
         check(roundTrip.Xbox.SameMapping(names) && roundTrip.Ps5.SameMapping(new()) && roundTrip.Pro1.SameMapping(new()),"mapping persistence isolated by mode");
-        check(JsonSerializer.Deserialize<V60UserSettings>("{}")!.FaceButtons.Normalize().Xbox.SameMapping(new()),"old settings migrate to identity mapping");
+        var migratedXbox = JsonSerializer.Deserialize<V60UserSettings>("{}")!.FaceButtons.Normalize().Xbox;
+        check(FaceButtonProfile.Sources.All(key => migratedXbox.TargetOf(key) == (key == GamepadButtons.Capture ? GamepadButtons.None : key)),
+            "old settings keep all supported Xbox keys unchanged, without assigning unsupported Capture");
         var vm=new MainViewModel(previewOnly:true);
         vm.FaceEditingMode=ViiperVirtualMode.Xbox; vm.SelectedFacePreset=FaceLayoutPreset.NintendoNames;
         vm.FaceEditingMode=ViiperVirtualMode.DualSenseLike; vm.FaceRows[0].Target=GamepadButtons.South;

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Numerics;
 
 namespace Y700Switch2V60Viiper;
 
@@ -43,6 +45,67 @@ public static class Ps5TouchGestures
 }
 
 internal readonly record struct Ps5TouchFrame(Ps5TouchPoint Point, bool Started = false);
+
+/// <summary>
+/// A standard key triggers one complete stroke on its rising edge. A quick
+/// tap still reaches the far end, and a long hold never restarts the stroke.
+/// Uses only the original input clock, including on scheduled USB writes.
+/// </summary>
+internal sealed class Ps5StandardTouch
+{
+    private readonly Ps5TouchPlayback playback = new();
+    private GamepadButtons previous, source;
+    private Ps5TouchGesture gesture;
+    private bool primed;
+    private long started, sampled;
+    private Ps5TouchPoint point;
+    public bool HasPending => playback.HasPending;
+
+    public void Reset()
+    {
+        previous = source = GamepadButtons.None;
+        primed = false;
+        playback.Reset();
+        point = default;
+    }
+
+    public Ps5TouchFrame Sample(FaceButtonProfile? profile, GamepadButtons pressed, long ticks,
+        bool canStart, ref ulong suppressed)
+    {
+        var edges = primed ? pressed & ~previous : GamepadButtons.None;
+        previous = pressed;
+        primed = true;
+        if (edges != GamepadButtons.None)
+        {
+            suppressed += (ulong)BitOperations.PopCount((ulong)edges);
+            if (canStart && !playback.HasPending && profile != null)
+            {
+                // Stable tie-break by source bit. Never enqueue another press
+                // while this finger or a rear key already owns the contact.
+                source = (GamepadButtons)(1UL << BitOperations.TrailingZeroCount((ulong)edges));
+                gesture = profile.GestureOf(source);
+                started = sampled = ticks;
+                playback.Reset();
+                var first = playback.Sample(gesture, started, 0);
+                point = first.Point;
+                if (first.Started) suppressed--;
+                return first;
+            }
+        }
+        if (!playback.HasPending) return default;
+        if (profile?.GestureOf(source) != gesture || ticks < sampled)
+        {
+            point = playback.Cancel().Point;
+            return new(point);
+        }
+        if (ticks == sampled) return new(point);
+        sampled = ticks;
+        int duration = gesture == Ps5TouchGesture.Touch ? Ps5TouchGestures.MinDurationMs : Ps5TouchGestures.DefaultDurationMs;
+        double progress = (ticks - started) * 1000d / Stopwatch.Frequency / duration;
+        point = playback.Sample(progress >= 1 ? Ps5TouchGesture.None : gesture, started, progress).Point;
+        return new(point);
+    }
+}
 
 /// <summary>Fresh-source-frame playback, with explicit endpoint and finger-up reports.
 /// No timer, background queue or replay of missed gestures.</summary>

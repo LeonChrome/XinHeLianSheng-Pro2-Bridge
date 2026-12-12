@@ -1,10 +1,10 @@
-# PRO2 手柄助手 4.0 · 源码与构建
+# PRO2 手柄助手 4.4.0 · 源码与构建
 
 主程序：`windows/v60_viiper_app`。原生外发后端：`experiments/windows-wireless-pro1/native`。虚拟设备后端及其修改源码：`tools/viiper/haptic-src`。离线检查：`tools/tests/pure_software_core_test`。均沿用现有项目结构。
 
 ## 获取源码
 
-4.0 的一代 Switch 外发组件位于 `experiments/windows-wireless-pro1/upstream-comparison`。它使用单独固定版本的 btkeyLib / BTstack。原有 Xbox、PS5 等输出使用下方的 BlueKitchen 版本。
+4.4.0 的一代 Switch 外发组件位于 `experiments/windows-wireless-pro1/upstream-comparison`。它使用单独固定版本的 btkeyLib / BTstack。原有 Xbox、PS5 等输出使用下方的 BlueKitchen 版本。
 
 ## 环境
 
@@ -14,7 +14,7 @@ Windows x64、PowerShell 7、.NET SDK 8.0.420 或同一 8.0.4xx 系列的更高�
 
 ## 1. 准备依赖
 
-[v4.0 源码与构建依赖包](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.0/PRO2ControllerAssistant-v4.0-source.zip) 已提供两个固定提交的构建源文件、SHA-256 清单、固件与原许可。解压后直接跳到第 2 步。使用 GitHub 自动生成的 Source code ZIP 或 Git 克隆时，在项目根目录准备依赖：
+[v4.4.0 源码与构建依赖包](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.4.0/PRO2ControllerAssistant-v4.4.0-source.zip) 已提供两个固定提交的构建源文件、SHA-256 清单、固件与原许可。解压后直接跳到第 2 步。使用 GitHub 自动生成的 Source code ZIP 或 Git 克隆时，在项目根目录准备依赖：
 
 ```powershell
 git clone --filter=blob:none https://github.com/bluekitchen/btstack.git third_party/btstack
@@ -30,7 +30,7 @@ Invoke-WebRequest https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/L
 
 构建脚本校验固件 SHA256：`9B8B27741A914C1CECC1AB9837194236890522101A57BA1898EB55F8D538DAE0`。若上游文件更新导致不匹配，使用该发布源码依赖包的匹配文件，不绕过校验。
 
-v4.0 的 VIIPER 已用本版修改后的 Go 源码重新编译。项目沿用原内嵌路径 `tools/viiper/haptic-v0.8.0/viiper-haptic-v2.8.exe` 及后端版本标识 `2.8-output-recovery`。本版后端文件的 SHA-256 为 `38dd3e18e254cb16dd15fe669dfe8e0b86b908b709939fbbc856d61ef31130c4`。如需重建，执行下列命令。
+本版沿用 v4.0 的 VIIPER。项目沿用原内嵌路径 `tools/viiper/haptic-v0.8.0/viiper-haptic-v2.8.exe` 及后端版本标识 `2.8-output-recovery`。本版后端文件的 SHA-256 为 `38dd3e18e254cb16dd15fe669dfe8e0b86b908b709939fbbc856d61ef31130c4`。如需重建，执行下列命令。
 
 ```powershell
 Push-Location source/final-three-in-one/tools/viiper/haptic-src
@@ -46,11 +46,11 @@ USBIP 安装器和原许可保留在 `source/final-three-in-one/tools/usbip-win2
 
 ```powershell
 $relay='source/final-three-in-one/experiments/windows-wireless-pro1'
-$out=Join-Path (Get-Location) 'artifacts/pro2-v4.0'
+$out=Join-Path (Get-Location) 'artifacts/pro2-v4.4.0'
 & "$relay/Publish-Integrated.ps1" -ArtifactDirectory $out -ToolBin (Split-Path (Get-Command mingw32-make).Source) -Dotnet (Get-Command dotnet).Source
 ```
 
-完整程序位于 `artifacts/pro2-v4.0/publish/PRO2ControllerAssistant.exe`。打包前会检查 Switch 1 后端是否具有 4.0 的发射器选择与 NFC 只读接口，并运行离线自测。EXE 包含 VIIPER、USBIP 安装器、无线后端、匹配固件、恢复脚本及许可。
+完整程序位于 `artifacts/pro2-v4.4.0/publish/PRO2ControllerAssistant.exe`。打包前会检查 Switch 1 后端是否具有 4.0 的发射器选择与 NFC 只读接口，并运行离线自测。EXE 包含 VIIPER、USBIP 安装器、无线后端、匹配固件、恢复脚本及许可。
 
 单独构建本机模式可使用：
 
@@ -62,13 +62,15 @@ dotnet publish source/final-three-in-one/windows/v60_viiper_app/Y700Switch2V60Vi
 
 ```powershell
 $tests='source/final-three-in-one/tools/tests/pure_software_core_test/PureSoftwareCoreTest.csproj'
-$bundle=Join-Path (Get-Location) 'artifacts/pro2-v4.0/wireless-runtime.zip'
+$bundle=Join-Path (Get-Location) 'artifacts/pro2-v4.4.0/wireless-runtime.zip'
 dotnet build $tests -c Release -p:PureSoftwareRelease=true -p:CompatibilityRendering=true -p:EmbedWirelessRelay=true -p:EmbedUpstreamRealtek=true "-p:WirelessRelayBundlePath=$bundle" -o artifacts/qa-bin
 ./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-wireless --wireless-only
 ./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-relay --relay-integration-only
 ./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-ui --relay-ui-only
+./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-ultra --ultra-only
+./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-rumble --native-rumble-only
 ./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-physical --physical-only
-./source/final-three-in-one/tools/tests/Test-TrayBehavior.ps1 -Executable ./artifacts/pro2-v4.0/publish/PRO2ControllerAssistant.exe -Results ./artifacts/qa-tray
+./source/final-three-in-one/tools/tests/Test-TrayBehavior.ps1 -Executable ./artifacts/pro2-v4.4.0/publish/PRO2ControllerAssistant.exe -Results ./artifacts/qa-tray
 ```
 
 回环检查需要允许 localhost TCP/UDP；UI 检查使用预览数据。上述离线入口不打开实体蓝牙、不 attach USBIP、不修改驱动。源码也保留明确命名的实机测试入口，不要把它们与离线检查混用。
@@ -79,4 +81,4 @@ dotnet build $tests -c Release -p:PureSoftwareRelease=true -p:CompatibilityRende
 
 BTstack 具有个人、非商业用途限制；完整构建据此按免费个人非商业用途分发。自有源码及所有依赖的具体许可见根目录 [NOTICE](../../NOTICE.md)。
 
-[使用说明](../../README.md) · [v4.0 更新](../../docs/RELEASE-v4.0.md) · [转发细节](experiments/windows-wireless-pro1/INTEGRATED.md)
+[使用说明](../../README.md) · [v4.4.0 更新](../../docs/RELEASE-v4.4.0.md) · [转发细节](experiments/windows-wireless-pro1/INTEGRATED.md)

@@ -9,10 +9,10 @@ internal static class RearButtonSafetyRegressionTests
 {
     private static Action<bool, string> check = null!;
     private static long Tick(double ms) => (long)Math.Round(ms * Stopwatch.Frequency / 1000);
-    private static readonly ViiperVirtualMode[] Modes = [ViiperVirtualMode.Xbox, ViiperVirtualMode.DualSenseLike, ViiperVirtualMode.Pro1];
+    private static readonly ViiperVirtualMode[] Modes = [ViiperVirtualMode.Xbox, ViiperVirtualMode.DualSenseLike, ViiperVirtualMode.Pro1, ViiperVirtualMode.Pro2];
     private static RearButtonConfiguration Config(RearButtonBinding binding, RearButtonBinding? right = null) =>
         new RearButtonConfiguration { Xbox = new() { Left = binding, Right = right ?? new() },
-            Ps5 = new() { Left = binding, Right = right ?? new() }, Pro1 = new() { Left = binding, Right = right ?? new() } }.Normalize();
+            Ps5 = new() { Left = binding, Right = right ?? new() }, Pro2 = new() { Left = binding, Right = right ?? new() }, Pro1 = new() { Left = binding, Right = right ?? new() } }.Normalize();
     private static GamepadState State(GamepadButtons buttons = GamepadButtons.None) => new()
     { Buttons = buttons, Lx = 1234, Ly = 2345, Rx = 3456, Ry = 987, Updates = 456, RawNotificationSequence = 789 };
 
@@ -131,7 +131,7 @@ internal static class RearButtonSafetyRegressionTests
             var mapper = new RearButtonMapper(); double time = 0;
             var binding = new RearButtonBinding { Enabled = true, Action = RearButtonAction.Repeat, Buttons = GamepadButtons.East | GamepadButtons.L2 };
             var config = !cKey ? Config(binding) : new RearButtonConfiguration { Xbox = new() { C = binding },
-                Ps5 = new() { C = binding }, Pro1 = new() { C = binding } }.Normalize();
+                Ps5 = new() { C = binding }, Pro2 = new() { C = binding }, Pro1 = new() { C = binding } }.Normalize();
             for (int i = 0; i < 6000; i++)
             {
                 time += new[] { 4.0, 7.5, 15.0, 60.0, 150.0 }[random.Next(5)];
@@ -150,9 +150,9 @@ internal static class RearButtonSafetyRegressionTests
     private static async Task LiveConsumerAsync(ViiperVirtualMode mode, bool cKey = false)
     {
         RearButtonConfiguration LiveConfig(RearButtonBinding binding) => !cKey ? Config(binding) :
-            new RearButtonConfiguration { Xbox = new() { C = binding }, Ps5 = new() { C = binding }, Pro1 = new() { C = binding } }.Normalize();
+            new RearButtonConfiguration { Xbox = new() { C = binding }, Ps5 = new() { C = binding }, Pro2 = new() { C = binding }, Pro1 = new() { C = binding } }.Normalize();
         var template = mode switch { ViiperVirtualMode.Xbox => ViiperDeviceProfile.Xbox,
-            ViiperVirtualMode.Pro1 => ViiperDeviceProfile.Pro1, _ => ViiperDeviceProfile.DualSenseLike };
+            ViiperVirtualMode.Pro2 => ViiperDeviceProfile.Pro2, ViiperVirtualMode.Pro1 => ViiperDeviceProfile.Pro1, _ => ViiperDeviceProfile.DualSenseLike };
         var profile = template with { SourcePaced = true };
         var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start();
         using var writer = new TcpClient { NoDelay = true };

@@ -169,8 +169,9 @@ internal static class Ps5HapticsRegressionTests
     private static Tones Decode(Pro2OutputPacket packet, bool right = false)
     {
         ReadOnlySpan<byte> data = packet.Report.AsSpan(right ? 18 : 2, 5);
-        return new((data[2] >> 4) | ((data[3] & 63) << 4), (data[3] & 192) | (data[4] << 8),
-            data[0] | ((data[1] & 3) << 8), ((data[1] & 252) << 4) | ((data[2] & 15) << 12));
+        static int Hz(int pitch) => (int)Math.Round(Pro2RumbleFrequencyPolicy.ToHz((ushort)pitch));
+        return new(Hz((data[2] >> 4) | ((data[3] & 63) << 4)), (data[3] & 192) | (data[4] << 8),
+            Hz(data[0] | ((data[1] & 3) << 8)), ((data[1] & 252) << 4) | ((data[2] & 15) << 12));
     }
 
     private static (Pro2OutputPacket Packet, string Telemetry, int FirstActiveFrame) Feed(double frequency,
@@ -202,7 +203,7 @@ internal static class Ps5HapticsRegressionTests
         check(recoveredRms > 7000 * .75 && recoveredRms < 7000 * 1.18,
             "two-peak RMS partition does not double-count band energy");
         check(pair.Telemetry.Contains("reconstruction=two_peak_lossy") &&
-            pair.Telemetry.Contains("frequency_mapping=legacy_hz_proxy_unvalidated") &&
+            pair.Telemetry.Contains("frequency_mapping=pro2_log96") &&
             pair.Telemetry.Contains("encoded_left_controls="), "PCM logs distinguish source Hz, encoded control and lossy reconstruction");
         int previous = 0;
         foreach (int amplitude in new[] { 500, 1000, 10000, 22000, 24000, 28000, 32767 })

@@ -3,7 +3,7 @@ namespace Y700Switch2V60Viiper;
 public sealed partial class MainViewModel
 {
     private Pro2ControllerSlot? ConnectionWarningSlot => pro2Slots.FirstOrDefault(s =>
-        s.Enabled && s.PhysicalInput == null && !s.IsSleeping && !s.InputSource.IsRunning && s.InputSource.ConnectionDiagnosis.Visible);
+        IsLocalOutput && s.Enabled && s.IsBleInputSelected && s.PhysicalInput == null && !s.IsSleeping && !s.InputSource.IsRunning && s.InputSource.ConnectionDiagnosis.Visible);
     public bool HasConnectionWarning => ConnectionWarningSlot != null;
     public string ConnectionWarningTitle => ConnectionWarningSlot is { } s
         ? s.Name + " · " + s.InputSource.ConnectionDiagnosis.Title : "";

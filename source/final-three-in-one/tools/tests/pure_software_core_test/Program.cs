@@ -25,6 +25,34 @@ internal static class Program
         Directory.CreateDirectory(output);
         try
         {
+            if (args.Contains("--ultra-only"))
+            {
+                UltraSlotRegressionTests.Run(Check);
+                UltraMappingTests.Run(Check);
+                ModePresetsRegressionTests.Run(Check);
+                FullButtonMappingTests.Run(Check);
+                UltraGestureRegressionTests.Run(Check);
+                HdRumbleRegressionTests.Run(Check);
+                UltraRumbleRegressionTests.Run(Check);
+                TestUnifiedRelayUi();
+                Console.WriteLine($"PASS: {checks} Ultra mapping, slot, input monitor and UI checks (offline).");
+                return 0;
+            }
+            if (args.Contains("--key-safety-only"))
+            {
+                RearButtonRegressionTests.Run(Check, output);
+                RearButtonSafetyRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
+                CButtonDeviceRegressionTests.Run(Check);
+                Console.WriteLine($"PASS: {checks} rear/C safety assertions; four profiles, loopback only.");
+                return 0;
+            }
+            if (args.Contains("--ui-only"))
+            {
+                UsbipDiscoveryRegressionTests.Run(Check, output);
+                TestUi();
+                Console.WriteLine($"PASS: {checks} UI regression checks (preview).");
+                return 0;
+            }
             if(args.Contains("--list-wireless-radios"))
             {
                 var radios=WirelessRelayEnvironment.EnumerateRadios();
@@ -155,6 +183,7 @@ internal static class Program
             }
             if (args.Contains("--multi-only"))
             {
+                UltraSlotRegressionTests.Run(Check);
                 MultiControllerRegressionTests.RunAsync(Check, output).GetAwaiter().GetResult();
                 MixedSlotModeRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
                 Console.WriteLine("PASS: " + checks + " multi-controller assertions; loopback only.");
@@ -174,6 +203,7 @@ internal static class Program
             }
             if (args.Contains("--native-rumble-only"))
             {
+                UltraRumbleRegressionTests.Run(Check);
                 NativeRumbleRegressionTests.Run(Check);
                 NativeRumbleTimingRegressionTests.Run(Check);
                 NativeRumbleMetricsRegressionTests.Run(Check);
@@ -1055,6 +1085,23 @@ internal static class Program
         await LongSessionRegressionTests.RunLogAsync(directory, Check);
     }
 
+    private sealed class MonitorFixture : IGamepadInputSource, IGamepadInputRateSource, IGamepadFreshSequentialInputSource
+    {
+        public bool IsRunning=>true;
+        public double CurrentParsedRateHz=>132.8;
+        public string Status=>"fixture";
+        public int Consumed;
+        public TimeSpan Age=TimeSpan.FromMilliseconds(4);
+        public bool TryGetLatest(out GamepadState state,out TimeSpan age)
+        {
+            state=new GamepadState{Lx=1120,Ly=3540,Rx=3270,Ry=1550, GyroValid=true, GyroX=120,GyroY=-32,GyroZ=350,
+                AccelValid=true,AccelX=45,AccelY=-68,AccelZ=4087,Buttons=GamepadButtons.South|GamepadButtons.DPadUp|GamepadButtons.PaddleRight};
+            age=Age;return true;
+        }
+        public bool TryGetNextFresh(out GamepadState state,out TimeSpan age) {Consumed++;return TryGetLatest(out state,out age);}
+        public ValueTask DisposeAsync()=>ValueTask.CompletedTask;
+    }
+
     private static void TestUnifiedRelayUi()
     {
         Environment.SetEnvironmentVariable("V60_UI_SMOKE","1");
@@ -1065,6 +1112,8 @@ internal static class Program
         var window=new MainWindow{ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=-10000,Top=-10000};
         window.Show();Pump(window);var vm=(MainViewModel)window.DataContext;
         Check(vm.IsLocalOutput&&vm.CanUseNativePro2Output,"local output remains the default");
+        HomeFlowRegressionTests.RunUi(window,vm,Check,()=>Pump(window),name=>Save(window,name));
+        HostModeRegressionTests.RunUi(window,vm,Check,()=>Pump(window));
         Save(window,"ui-unified-local.png");
         vm.SelectOutputDestinationCommand.Execute("bluetooth");Pump(window);
         Check(vm.IsBluetoothOutput&&!vm.CanUseNativePro2Output&&vm.IsPro1Selected,"inline Bluetooth destination offers supported identities");
@@ -1080,6 +1129,12 @@ internal static class Program
         var actionsRadio=new WirelessRelayRadio(@"USB\VID_10D7&PID_B012\RADIO_B","Bluetooth USB Adapter","WinUSB",true,false);
         vm.WirelessRadios.Add(failedRadio);vm.WirelessRadios.Add(actionsRadio);Pump(window);
         var radioSelector=Descendants<ComboBox>(window).Single(c=>ReferenceEquals(c.ItemsSource,vm.WirelessRadios));
+        radioSelector.IsDropDownOpen = true;
+        Pump(window);
+        Check(radioSelector.ItemContainerGenerator.ContainerFromItem(actionsRadio) is ComboBoxItem { IsVisible: true },
+            "transmitter menu opens with the selectable device visible");
+        radioSelector.IsDropDownOpen = false;
+        Pump(window);
         radioSelector.SelectedItem=failedRadio;Pump(window);
         Check(vm.SelectedWirelessRadio?.InstanceId==failedRadio.InstanceId&&vm.WirelessRadioSummary.Contains("代码 43"),"home selector can select the present failed radio and explain code 43");
         Check(vm.WirelessRadioSummary.Contains("Pro1 需要已就绪"),"Pro1 explains its existing transmitter requirement before connection");
@@ -1088,9 +1143,105 @@ internal static class Program
         radioSelector.SelectedItem=actionsRadio;Pump(window);
         Check(vm.SelectedWirelessRadio?.InstanceId==actionsRadio.InstanceId&&vm.WirelessRadioSummary.Contains("Actions"),"home selector can switch to the other exact radio instance");
         Save(window,"ui-unified-bluetooth.png");
+        Check(vm.HasWirelessSetupAdvice && vm.WirelessSetupAdvice.Contains("另一只"),"one usable radio cannot handle both input and output");
+        vm.WirelessRadios.Add(failedRadio with { ProblemCode=0, DevNodeStatus=8 });
+        Check(!vm.HasWirelessSetupAdvice,"a second Windows-managed radio satisfies the input requirement");
+        vm.Pro2Slots[0].SelectedInputKind=ControllerInputKind.Pro2Usb;
+        Pump(window);
+        Check(!vm.ShowManualConnection && !vm.HasWirelessSetupAdvice && vm.OutputRouteText.Contains("有线"),"USB relay has no BLE-only actions");
+        Save(window,"ui-unified-usb-switch.png");
+        vm.Pro2Slots[0].SelectedInputKind=ControllerInputKind.Pro2Ble;
+        Pump(window);
         Check(Descendants<ScrollViewer>(window).Where(s=>s.IsVisible).All(s=>s.ComputedHorizontalScrollBarVisibility!=Visibility.Visible),"unified home has no horizontal overflow");
         vm.SelectOutputDestinationCommand.Execute("local");Pump(window);
         Check(vm.IsLocalOutput&&vm.CanUseNativePro2Output&&!vm.WirelessRelayModeActive,"returning local leaves no relay ownership");
+        var tabs=(TabControl)window.FindName("MainTabs");
+        vm.SelectCompactModeCommand.Execute("Pro2"); Pump(window);
+        tabs.SelectedIndex=1;
+        foreach (int percent in new[]{0,50,150,100})
+        {
+            vm.SetRumbleLevelCommand.Execute(percent.ToString()); Pump(window);
+            Check(vm.RumblePercentText==percent+"%" && !vm.Running, "gain preset is applied while disconnected: "+percent);
+        }
+        Save(window,"ui-rumble.png");
+        var hd=(Expander)window.FindName("HdDetails");
+        Check(!hd.IsExpanded && !vm.HasHdTuning,"advanced controls opt in");
+        hd.IsExpanded=true; Pump(window);
+        foreach (var (name,value) in new[]{("LeftLow",112),("RightLow",96),("LeftHigh",94),("RightHigh",105),
+            ("LeftBoost",23),("RightBoost",18),("LeftSoften",36),("RightSoften",32)})
+        {
+            var control=(Slider)window.FindName("Hd"+name);
+            control.SetCurrentValue(Slider.ValueProperty,(double)value); Pump(window);
+            Check(control.IsVisible && (int)typeof(MainViewModel).GetProperty(name)!.GetValue(vm)! == value,
+                "independent HD slider " + name);
+        }
+        Check(vm.HasHdTuning && Descendants<Button>(hd).Count(b=>b.IsVisible &&
+            b.Command==vm.PlayHdTrialCommand)==5,"five playable test commands wired");
+        Save(window,"ui-rumble-hd.png");
+        vm.PlayHdTrialCommand.Execute("LeftHigh"); Pump(window);
+        Check(!vm.TrialRunning && vm.HdTrialStatus.Contains("未就绪"),"disconnected preview does not start output");
+        vm.ResetHdTuningCommand.Execute(null); hd.IsExpanded=false; Pump(window);
+        Check(!vm.HasHdTuning && vm.RumblePercent==100,"reset returns to default without changing master");
+        ModePresetsRegressionTests.Ui(Descendants<PresetStrip>(window).Single(s=>s.IsVisible),vm,Check,()=>Pump(window));
+        tabs.SelectedIndex=2; vm.EditingExtra=true; vm.RearEditingMode="PS5"; Pump(window); Save(window,"ui-ps5-rear.png");
+        tabs.SelectedIndex=2; vm.EditingExtra=false; vm.FaceEditingMode=ViiperVirtualMode.DualSenseLike; Pump(window); Save(window,"ui-mapping.png");
+        foreach (var (source,gesture) in new[]{(GamepadButtons.L1,Ps5TouchGesture.SwipeUp),(GamepadButtons.R1,Ps5TouchGesture.CircleClockwise)})
+        {
+            var pick=Descendants<ComboBox>(window).Single(c=>c.IsVisible && c.DataContext is FaceBindingEditor r && r.Source==source);
+            var editor=(FaceBindingEditor)pick.DataContext;
+            pick.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty,editor.Choices.Single(c=>c.Gesture==gesture));
+            Pump(window);
+            Check(vm.HasLayoutDraft && editor.Gesture==gesture && vm.CaptureFaceDraft().GestureOf(source)==gesture
+                  && !vm.FaceMappingNotice.Contains("已停用"),"PS5 gesture dropdown updates the draft");
+        }
+        Check(vm.MappingPicker.Edit(PresetAction.Copy,"触控演示"),"save gesture preset");
+        vm.MappingPicker.Current="默认"; Pump(window);
+        Check(vm.FaceRows.All(r=>r.Gesture==Ps5TouchGesture.None),"default has no gesture");
+        vm.MappingPicker.Current="触控演示"; Pump(window);
+        Check(vm.FaceRows.Single(r=>r.Source==GamepadButtons.L1).Gesture==Ps5TouchGesture.SwipeUp &&
+              vm.FaceRows.Single(r=>r.Source==GamepadButtons.R1).Gesture==Ps5TouchGesture.CircleClockwise,"named preset restores gestures");
+        Save(window,"ui-ps5-gestures.png");
+        Check(vm.MappingPicker.Edit(PresetAction.Delete,""),"clean demo profile");
+        foreach (var mode in new[]{ViiperVirtualMode.Pro1,ViiperVirtualMode.Xbox,ViiperVirtualMode.Pro2})
+        {
+            vm.FaceEditingMode=mode; Pump(window);
+            Check(vm.FaceRows.All(r=>r.Choices.All(c=>c.Gesture==Ps5TouchGesture.None)
+                  && r.Choices.Any(c=>c.Button==GamepadButtons.Capture)==(mode!=ViiperVirtualMode.Xbox)
+                  && new[]{GamepadButtons.Aux,GamepadButtons.PaddleLeft,GamepadButtons.PaddleRight}.All(key=>
+                    r.Choices.Any(c=>c.Button==key)==(mode==ViiperVirtualMode.Pro2))),"only mode-specific destinations are offered " + mode);
+        }
+        vm.FaceEditingMode=ViiperVirtualMode.DualSenseLike; Pump(window);
+        tabs.SelectedIndex=3; Pump(window); Save(window,"ui-settings.png");
+        tabs.SelectedIndex=0; Pump(window);
+        var slot=vm.Pro2Slots[0];
+        slot.VirtualDeviceRunning=true;
+        Check(vm.CompactCanConnect && vm.CompactConnectText=="重新连接手柄","paused primary resumes despite retained output");
+        slot.VirtualDeviceRunning=false;
+        var original=slot.ActiveInput.Current;
+        var probe=new MonitorFixture();
+        slot.ActiveInput.Switch(probe);
+        try
+        {
+            var inspector=new InputMonitorWindow(vm){Owner=window,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=-10000,Top=-10000};
+            inspector.Show(); Pump(inspector);
+            var left=(FrameworkElement)inspector.FindName("LeftDot");
+            var right=(FrameworkElement)inspector.FindName("RightDot");
+            var panel=(Panel)inspector.FindName("ButtonsPanel");
+            var timer=(DispatcherTimer)typeof(InputMonitorWindow).GetField("timer",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(inspector)!;
+            Check(timer.IsEnabled&&left.IsVisible && right.IsVisible && Canvas.GetTop(left)<46 && Canvas.GetLeft(right)>46,"monitor axes and read-only sample active");
+            Check(panel.Children.Count==21 && panel.Children.Cast<Border>().Count(x=>System.Windows.Automation.AutomationProperties.GetName(x).EndsWith("按下"))==3, "21 Pro2 buttons with 3 highlighted");
+            Save(inspector,"ui-input-monitor-fixture.png");
+            probe.Age=TimeSpan.FromSeconds(2);
+            typeof(InputMonitorWindow).GetMethod("RefreshReading",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(inspector,null);
+            Check(!left.IsVisible && !panel.Children.Cast<Border>().Any(x=>System.Windows.Automation.AutomationProperties.GetName(x).EndsWith("按下")), "stale samples release preview keys and axes");
+            ((ComboBox)inspector.FindName("SourceChoice")).SelectedIndex=3; Pump(inspector);
+            Check(((TextBlock)inspector.FindName("Frequency")).Text=="","source change clears stale rate");
+            inspector.Close(); Pump(window);
+            Check(!timer.IsEnabled && probe.Consumed==0, "monitor stops and never drains the game queue");
+        }
+        finally {slot.ActiveInput.Switch(original);}
+        listener.Flush();
+        File.WriteAllText(Path.Combine(output,"unified-bindings.txt"),bindingText.ToString());
         Check(!bindingText.ToString().Contains("System.Windows.Data Error"),"unified relay home has no WPF binding errors");
         File.WriteAllText(Path.Combine(output,"unified-bindings.txt"),bindingText.ToString());
         window.Close();PresentationTraceSources.DataBindingSource.Listeners.Remove(listener);
@@ -1104,7 +1255,7 @@ internal static class Program
         PresentationTraceSources.DataBindingSource.Listeners.Add(listener);
         PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Warning;
         var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow { ShowActivated = false };
+        var window = new MainWindow { ShowActivated = false, ShowInTaskbar=false, WindowStartupLocation=WindowStartupLocation.Manual, Left=-10000, Top=-10000 };
         window.Show();
         Pump(window);
         var vm = (MainViewModel)window.DataContext;
@@ -1134,7 +1285,7 @@ internal static class Program
             (vm.CompactSystemText.Contains("Windows 10") || vm.CompactSystemText.Contains("Windows 11")), "UI system family/version follows runtime metadata");
         Check(vm.CompactCanConnect && vm.CompactConnectText == "连接 Pro2", "offline connection button remains usable");
         var settingsTabs = Descendants<TabControl>(window).First();
-        settingsTabs.SelectedIndex = 4; Pump(window);
+        settingsTabs.SelectedIndex = 3; Pump(window);
         BluetoothRestartRegressionTests.RunUi(window, vm, Check, () => Pump(window), (dialog, name) => Save(dialog, name));
         var selectUsbip = (Button)window.FindName("SelectUsbipPathButton");
         var resetUsbip = (Button)window.FindName("ResetUsbipPathButton");
@@ -1305,8 +1456,8 @@ internal static class Program
             "removed Edge checkbox is absent from UI");
         vm.SelectCompactModeCommand.Execute("Pro2");
         var tabs = (TabControl)window.FindName("MainTabs");
-        Check(tabs.Items.Count == 5 && ((TabItem)tabs.Items[2]).Header.ToString() == "背键 / C 键",
-            "five functional tabs, dedicated rear-button and face-mapping pages");
+        Check(tabs.Items.Count == 4 && ((TabItem)tabs.Items[2]).Header.ToString() == "键位映射",
+            "four tabs, one mapping editor including rear buttons");
         Check(vm.RearEditors.Count == 3 && vm.RearEditors[0].Title.Contains("GL") && vm.RearEditors[2].Title == "C 键", "rear keys and C editable");
         vm.RearEditingMode = "PS5";
         Check(vm.RearEditors[0].Buttons.Any(b => b.Label == "×") &&
@@ -1338,12 +1489,12 @@ internal static class Program
             vm.SelectedRearEditor.Action = "按住连发"; vm.SelectedRearEditor.Delay = "35";
             vm.ApplyRearButtonsCommand.Execute(null);
             Check(vm.RearSettingsStatus == "已保存并应用。", "C draft save without physical controller " + cMode);
-            var cProfile = cMode switch { "PS5" => cPersisted.RearButtons.Ps5, "Pro1" => cPersisted.RearButtons.Pro1, _ => cPersisted.RearButtons.Xbox };
+            var cProfile = cMode switch { "Pro2" => cPersisted.RearButtons.Pro2, "PS5" => cPersisted.RearButtons.Ps5, "Pro1" => cPersisted.RearButtons.Pro1, _ => cPersisted.RearButtons.Xbox };
             Check(cProfile.C.Enabled && cProfile.C.Action == RearButtonAction.Repeat && cProfile.C.DelayMs == 35 && cProfile.C.Buttons == GamepadButtons.R1,
                 "C UI writes real independent mode configuration " + cMode);
         }
         vm.RearEditingMode = "Pro1"; vm.SelectedRearIndex = 2;
-        tabs.SelectedIndex = 2; Pump(window); Save(window, "ui-c-key-pro1.png");
+        tabs.SelectedIndex = 2; vm.EditingExtra = true; Pump(window); Save(window, "ui-c-key-pro1.png");
         vm.SelectedRearIndex = 0;
         tabs.SelectedIndex = 2;
         Pump(window);
@@ -1412,14 +1563,14 @@ internal static class Program
         tabs.SelectedIndex = 2; Pump(window); Save(window, "ui-pro1-rear.png");
         vm.SelectCompactModeCommand.Execute("Pro2");
         vm.RearEditingMode = "Xbox";
-        tabs.SelectedIndex = 3; Pump(window);
+        tabs.SelectedIndex = 2; vm.EditingExtra=false; Pump(window);
         var faceView = Descendants<FaceMappingView>(window).Single();
         Check(((Image)faceView.FindName("MappingControllerImage")).Source is BitmapSource faceBitmap && faceBitmap.PixelWidth > 1000,
             "offline mapping page decodes the supplied controller image");
         vm.FaceEditingMode = ViiperVirtualMode.DualSenseLike;
         vm.SelectedFacePreset = FaceLayoutPreset.NintendoNames; Pump(window);
-        Check(Descendants<ComboBox>(faceView).Count(c => c.IsVisible) == 6 && vm.FaceRows[1].Target == GamepadButtons.South,
-            "offline PS5 mapping exposes four editable outputs plus mode and preset");
+        Check(Descendants<ComboBox>(faceView).Count(c => c.IsVisible) == 19 && vm.FaceRows[1].Target == GamepadButtons.South,
+            "offline PS5 mapping exposes 18 editable outputs plus ABXY shortcut");
         Save(window, "ui-face-mapping-ps5.png");
         var zoneExpander = Descendants<Expander>(faceView).Single(e => e.Header?.ToString() == "摇杆中心死区");
         zoneExpander.IsExpanded = true; Pump(window);
@@ -1540,9 +1691,11 @@ internal static class Program
             "system information includes cached connection failure");
         evidenceField.SetValue(source, previousEvidence);
         typeof(MainViewModel).GetMethod("RefreshCompactPresentation", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(vm, null);
+        vm.MappingPicker.Mode = ViiperVirtualMode.DualSenseLike;
+        Check(vm.RearEditingMode == "PS5" && vm.HasRearDraft, "PS5 draft survives automatic mode changes after multi-controller editing");
         var touchEditor = vm.SelectedRearEditor; touchEditor.Enabled = true;
         touchEditor.Action = "单次按键"; touchEditor.TouchAction = Ps5TouchGesture.CircleClockwise;
-        tabs.SelectedIndex = 2; Pump(window); Save(window, "ui-ps5-touch-c-key.png");
+        tabs.SelectedIndex = 2; vm.EditingExtra=true; Pump(window); Save(window, "ui-ps5-touch-c-key.png");
         var touchPickers = Descendants<ComboBox>(window).Where(c => c.IsVisible && c.ItemsSource == Ps5TouchGestures.Choices).ToArray();
         Check(touchPickers.Length == 1 && touchPickers[0].SelectedValue is Ps5TouchGesture.CircleClockwise,
             "PS5 C-key touch gesture picker is visible and correctly bound");
@@ -1569,13 +1722,13 @@ internal static class Program
             for (int tab = 0; tab < tabs.Items.Count; tab++)
             {
                 tabs.SelectedIndex = tab;
-                vm.ShowDiagnostics = tab == 4;
+                vm.ShowDiagnostics = tab == 3;
                 Pump(window);
                 Save(window, "ui-" + size + "-tab-" + tab + ".png");
                 Check(window.ActualWidth > 0 && window.ActualHeight > 0, "WPF layout " + size + "/" + tab);
             }
         }
-        tabs.SelectedIndex = 2; vm.RearEditingMode = "PS5"; window.Width = 720; window.Height = 560;
+        tabs.SelectedIndex = 2; vm.EditingExtra = true; vm.RearEditingMode = "PS5"; window.Width = 720; window.Height = 560;
         Pump(window); Save(window, "ui-rear-sequence.png");
         var selectorScroll = (ScrollViewer)window.FindName("RearSelectorsScroll");
         Check(selectorScroll.ComputedVerticalScrollBarVisibility == Visibility.Visible,
@@ -1768,7 +1921,7 @@ internal static class Program
         using (var context = drawing.RenderOpen())
         {
             context.DrawRectangle(window.Background, null, new Rect(0, 0, width, height));
-            context.DrawRectangle(new VisualBrush(content), null,
+            context.DrawRectangle(new VisualBrush(content) { ViewboxUnits=BrushMappingMode.Absolute, Viewbox=new Rect(content.Margin.Left,content.Margin.Top,content.ActualWidth,content.ActualHeight), Stretch=Stretch.Fill }, null,
                 new Rect(content.Margin.Left, content.Margin.Top, content.ActualWidth, content.ActualHeight));
         }
         var bitmap = new RenderTargetBitmap((int)width, (int)height, 96, 96, PixelFormats.Pbgra32);

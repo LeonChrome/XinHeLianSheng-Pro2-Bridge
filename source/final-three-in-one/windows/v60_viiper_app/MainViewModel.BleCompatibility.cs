@@ -9,7 +9,7 @@ public sealed partial class MainViewModel
 {
     private int bleAutoOptimizationQueued;
     private bool win10BleHomePanelExpanded;
-    public bool ShowWin10BleHomeAction => PrimaryPhysical == null && BleTurboUiPresentation.ShowHomeAction(
+    public bool ShowWin10BleHomeAction => ShowManualConnection && BleTurboUiPresentation.ShowHomeAction(
         OperatingSystem.IsWindows(), Environment.OSVersion.Version.Build);
     public bool Win10BleHomePanelExpanded
     {
@@ -68,7 +68,7 @@ public sealed partial class MainViewModel
     public string BleConnectionTitle => pro2Slots[0].InputChoicePending ? "等待连接 · "+pro2Slots[0].InputChoiceLabel : IsBleOptimizationRunning ? "正在优化蓝牙连接" : CompactConnectionTitle;
     public string BleConnectionHint => IsBleOptimizationRunning
         ? BleOptimizationSummary + " · 按真实输入保留较好方案。"
-        : pro2Slots[0].InputChoicePending ? "点击连接应用所选方式。"+pro2Slots[0].InputChoiceHint : CompactConnectionHint;
+        : pro2Slots[0].InputChoicePending ? pro2Slots[0].InputChoiceHint : CompactConnectionHint;
 
     public bool ShowWin11CompatibilityAction => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) &&
         (HasLowRateWarning || IsBleOptimizationRunning);
@@ -100,7 +100,7 @@ public sealed partial class MainViewModel
 
     private void QueueLowRateAutomaticOptimization()
     {
-        if (PrimaryPhysical != null || pro2Slots[0].AutoReconnectEnabled) return; // Per-slot loop owns serialized optimization.
+        if (!ShowManualConnection || pro2Slots[0].AutoReconnectEnabled) return; // Per-slot loop owns serialized optimization.
         if (previewOnly || shuttingDown || !AutoOptimizeBle || Busy || !HasLowRateWarning ||
             !inputSource.CanAutomaticallyOptimizeConnectionCompatibility ||
             Interlocked.Exchange(ref bleAutoOptimizationQueued, 1) != 0) return;
@@ -108,7 +108,7 @@ public sealed partial class MainViewModel
         {
             try
             {
-                if (!shuttingDown && AutoOptimizeBle && inputSource.CanAutomaticallyOptimizeConnectionCompatibility)
+                if (!shuttingDown && ShowManualConnection && AutoOptimizeBle && inputSource.CanAutomaticallyOptimizeConnectionCompatibility)
                 {
                     AppendLog("[BLE_AUTO_PRESET] trigger=confirmed_live_low_rate once_per_connection=true");
                     await RunCompatibilityOptimizationAsync(automatic: true);

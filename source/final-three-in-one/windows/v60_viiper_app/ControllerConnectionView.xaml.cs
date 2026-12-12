@@ -15,6 +15,8 @@ public partial class ControllerConnectionView : System.Windows.Controls.UserCont
     public bool ShowHeading { get=>(bool)GetValue(ShowHeadingProperty);set=>SetValue(ShowHeadingProperty,value); }
     public static readonly DependencyProperty CompactProperty=DependencyProperty.Register(nameof(Compact),typeof(bool),typeof(ControllerConnectionView),new FrameworkPropertyMetadata(false,FrameworkPropertyMetadataOptions.AffectsMeasure));
     public bool Compact { get=>(bool)GetValue(CompactProperty);set=>SetValue(CompactProperty,value); }
+    public static readonly DependencyProperty ShowChoicesProperty=DependencyProperty.Register(nameof(ShowChoices),typeof(bool),typeof(ControllerConnectionView),new PropertyMetadata(true));
+    public bool ShowChoices { get=>(bool)GetValue(ShowChoicesProperty);set=>SetValue(ShowChoicesProperty,value); }
     private Window? owner;
     public ControllerConnectionView()
     {

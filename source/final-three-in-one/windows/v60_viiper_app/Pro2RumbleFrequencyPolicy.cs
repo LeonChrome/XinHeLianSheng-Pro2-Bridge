@@ -2,28 +2,22 @@ using System;
 
 namespace Y700Switch2V60Viiper;
 
-/// <summary>
-/// Separates measured/estimated source Hz from opaque Pro2 protocol controls.
-/// SDL supplies reference controls, but no independently validated physical
-/// Hz-to-control equation. Until measured, retain the existing bounded variable
-/// proxy explicitly; it must never be reported as calibrated physical frequency.
-/// </summary>
+/// <summary>Pitch codes, not measured actuator response. Nintendo EP4674492A1,
+/// and console comparison nxnative_patch 3c6f7e8721. One octave = 96 codes.</summary>
 public static class Pro2RumbleFrequencyPolicy
 {
-    public const string Mapping = "legacy_hz_proxy_unvalidated";
-    // SDL_hidapi_switch2.c: HIDAPI_DriverSwitch2_OpenJoystick (not Hz).
+    public const string Mapping = "pro2_log96";
+    // Ordinary rumble supplies intensity only. Preserve SDL's established timbre.
     public const ushort ReferenceLowControl = 0x112;
     public const ushort ReferenceHighControl = 0x187;
-    public const ushort MaximumLegacyControl = 511;
 
-    public static ushort FromEstimatedHz(double hz, double minimumHz = 40, double maximumHz = 511)
+    public static double ToHz(ushort pitch) => 110 * Math.Pow(2, (Math.Min((int)pitch,1023)-333)/96d);
+    public static ushort FromEstimatedHz(double hz, double minimumHz=0, double maximumHz=double.MaxValue)
     {
-        double minimum = double.IsFinite(minimumHz) ? Math.Clamp(minimumHz, 1, MaximumLegacyControl) : 40;
-        double maximum = double.IsFinite(maximumHz) ? Math.Clamp(maximumHz, minimum, MaximumLegacyControl) : MaximumLegacyControl;
-        double finite = double.IsFinite(hz) ? hz : minimum;
-        return (ushort)Math.Clamp(Math.Round(finite, MidpointRounding.AwayFromZero), minimum, maximum);
+        if (!double.IsFinite(hz) || hz<=0) return 0;
+        double frequency = Math.Clamp(hz,minimumHz,maximumHz);
+        return (ushort)Math.Clamp(Math.Ceiling(333 + 96*Math.Log2(frequency/110) - .5),0,1023);
     }
-
-    public static bool WouldClamp(double hz, double minimumHz = 40, double maximumHz = 511) =>
-        !double.IsFinite(hz) || hz < minimumHz || hz > Math.Min(maximumHz, MaximumLegacyControl);
+    public static bool WouldClamp(double hz,double minimumHz=0,double maximumHz=double.MaxValue) =>
+        !double.IsFinite(hz) || hz < Math.Max(minimumHz,ToHz(0)) || hz > Math.Min(maximumHz,ToHz(1023));
 }

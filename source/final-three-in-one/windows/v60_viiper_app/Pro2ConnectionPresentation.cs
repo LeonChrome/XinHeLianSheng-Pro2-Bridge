@@ -39,6 +39,6 @@ public sealed record Pro2ConnectionPresentation(string Badge, string Title, stri
         if (phase == Pro2ConnectionPhase.Disconnected)
             return new("连接已断开", "手柄连接已断开", "系统报告连接断开；开启自动重连后会继续寻找。");
         return busy ? new("处理中", "正在处理，请稍候", "正在处理当前操作。") :
-            new("待连接", "让 Pro2，成为你的 PC 手柄", "将手柄设为 PRO2 模式并开启配对，然后点击连接。");
+            new("待连接", "连接 Pro2", "按住配对键，指示灯滚动后点击连接。");
     }
 }

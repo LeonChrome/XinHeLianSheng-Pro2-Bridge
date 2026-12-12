@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Y700Switch2V60Viiper;
 
-public sealed class V60UserSettings
+public sealed partial class V60UserSettings
 {
     private static readonly object FileGate = new();
 
@@ -150,7 +150,7 @@ public sealed class V60UserSettings
         {
             return 1.0;
         }
-        return Math.Round(Math.Clamp(value, 0.0, 3.0), 1);
+        return Math.Round(Math.Clamp(value, 0.0, 3.0), 2);
     }
 
     public static double NormalizePs5GyroScale(double value)

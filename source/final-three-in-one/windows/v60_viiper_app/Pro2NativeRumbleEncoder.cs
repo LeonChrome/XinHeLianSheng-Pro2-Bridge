@@ -17,6 +17,10 @@ public static class Pro2NativeRumbleEncoder
 
     public static bool TryEncode(ReadOnlySpan<byte> report, Span<byte> packet,
         double gain, out bool active, out string error)
+        => TryEncode(report, packet, new RumbleGainProfile(gain), out active, out error);
+
+    public static bool TryEncode(ReadOnlySpan<byte> report, Span<byte> packet,
+        RumbleGainProfile profile, out bool active, out string error)
     {
         active = false;
         error = "";
@@ -25,33 +29,34 @@ public static class Pro2NativeRumbleEncoder
             error = "native Pro2 output requires a 64-byte report 02 and a 33-byte BLE buffer";
             return false;
         }
-        gain = double.IsFinite(gain) ? Math.Clamp(gain, 0, 3) : 1;
         // Preserve sequence/control bytes, all three subframes, both motors,
         // including neutral/unknown payloads. No amplitude normalization at 100%.
         report.Slice(0, PacketSize).CopyTo(packet);
         packet[0] = 0;
-        if (gain != 1)
+        for (int side = 1; side <= 17; side += 16)
         {
-            if (!HasKnownBlocks(report))
+            double gain = side == 1 ? profile.EffectiveLeft : profile.EffectiveRight;
+            var detail = side == 1 ? profile.LeftDetail : profile.RightDetail;
+            if (gain == 1 && detail.IsUnity) continue;
+            if (!IsKnownBlock(report[side]))
             {
-                if (gain == 0)
+                if (gain == 0 || (detail.Low == 0 && detail.High == 0))
                 {
-                    // Explicit mute can always send a known neutral instead of
-                    // attempting to interpret an unknown motor-block format.
-                    WriteNeutral(packet);
-                    return true;
+                    // Mute just this opaque block. Never discard the unmodified peer.
+                    WriteNeutralSide(packet.Slice(side, 16));
+                    continue;
                 }
                 packet.Slice(0, PacketSize).Clear();
                 error = "unknown Pro2 rumble format; use 100% for unchanged native forwarding";
                 return false;
             }
-            for (int side = 1; side <= 17; side += 16)
             for (int frame = 0; frame < SampleCount(report[side]); frame++)
             {
                 Span<byte> data = packet.Slice(side + 1 + frame * 5, 5);
                 ulong packed = ReadFrame(data);
-                ulong first = Scale((packed >> 10) & 0x3ff, gain);
-                ulong second = Scale((packed >> 30) & 0x3ff, gain);
+                var (first,second) = detail.IsUnity
+                    ? (Scale((packed >> 10) & 0x3ff, gain), Scale((packed >> 30) & 0x3ff, gain))
+                    : detail.Apply(packed,gain);
                 packed = (packed & ~AmplitudeMask) | (first << 10) | (second << 30);
                 for (int i = 0; i < 5; i++) data[i] = (byte)(packed >> (i * 8));
             }
@@ -85,6 +90,10 @@ public static class Pro2NativeRumbleEncoder
 
     public static bool TryEncodeUsb(Pro2OutputPacket source, Span<byte> output, byte sequence, double gain,
         out string error)
+        => TryEncodeUsb(source, output, sequence, new RumbleGainProfile(gain), out error);
+
+    public static bool TryEncodeUsb(Pro2OutputPacket source, Span<byte> output, byte sequence, RumbleGainProfile gain,
+        out string error)
     {
         if (output.Length < 64) { error = "Pro2 USB output requires 64 bytes"; return false; }
         bool encoded = source.PreserveNativePayload
@@ -103,27 +112,24 @@ public static class Pro2NativeRumbleEncoder
         for (int i = 0; i < 5; i++) packed |= (ulong)data[i] << (i * 8);
         return packed;
     }
-    private static void WriteNeutral(Span<byte> packet)
+    private static void WriteNeutralSide(Span<byte> block)
     {
-        byte leftSequence = (byte)(packet[1] & 0x0f);
-        byte rightSequence = (byte)(packet[17] & 0x0f);
-        packet.Slice(0, PacketSize).Clear();
-        for (int side = 1; side <= 17; side += 16)
-        {
-            packet[side] = (byte)(0x50 | (side == 1 ? leftSequence : rightSequence));
-            // SDL's native zero-amplitude frame (391 / 274 frequency fields).
-            packet[side + 1] = 0x87;
-            packet[side + 2] = 0x01;
-            packet[side + 3] = 0x20;
-            packet[side + 4] = 0x11;
-        }
+        block[0] = (byte)(0x50 | (block[0] & 0x0f));
+        // SDL's native zero-amplitude frame (391 / 274 frequency fields).
+        block[1] = 0x87;
+        block[2] = 0x01;
+        block[3] = 0x20;
+        block[4] = 0x11;
+        block[5..].Clear();
     }
 
     public static byte[] Neutralize(ReadOnlySpan<byte> blePacket)
     {
         byte[] packet = new byte[PacketSize];
         if (blePacket.Length >= PacketSize) blePacket.Slice(0, PacketSize).CopyTo(packet);
-        WriteNeutral(packet);
+        packet[0] = 0;
+        WriteNeutralSide(packet.AsSpan(1,16));
+        WriteNeutralSide(packet.AsSpan(17,16));
         return packet;
     }
 }

@@ -105,10 +105,12 @@ internal static class ConvertedRumbleEncodingRegressionTests
             "Pro1 haptics use native logarithmic pitch codes");
         check((Read(mapped.Report, 2) & 1023) == 574 && ((Read(mapped.Report, 2) >> 20) & 1023) == 670,
             "high and low source pitches above 511 Hz remain distinct and in the correct output bands");
-        check(Pro2RumbleFrequencyPolicy.FromEstimatedHz(double.NaN) == 40 &&
-            Pro2RumbleFrequencyPolicy.FromEstimatedHz(900) == 511 &&
-            Pro2RumbleFrequencyPolicy.FromEstimatedHz(160.5) == 161,
-            "shared proxy handles nonfinite, out-of-range and half-step inputs deterministically");
+        check(Pro2RumbleFrequencyPolicy.FromEstimatedHz(double.NaN) == 0 &&
+            Pro2RumbleFrequencyPolicy.FromEstimatedHz(900) == 624 &&
+            Pro2RumbleFrequencyPolicy.FromEstimatedHz(110) == 333 &&
+            Pro2RumbleFrequencyPolicy.FromEstimatedHz(160) == 385 &&
+            Pro2RumbleFrequencyPolicy.FromEstimatedHz(320) == 481,
+            "shared log96 pitch conversion matches console references");
 
         var invalid = payload.Report.ToArray(); invalid[17] = 0x80;
         check(!Pro2BleRumblePacketEncoder.TryEncodeRaw02(invalid, 0, new byte[33], out _, out _),

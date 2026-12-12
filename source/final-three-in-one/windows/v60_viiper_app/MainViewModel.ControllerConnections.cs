@@ -14,7 +14,7 @@ public sealed partial class MainViewModel
     private IReadOnlyList<NintendoHidDevice> discoveredControllers=Array.Empty<NintendoHidDevice>();
     private ICommand? refreshControllerDevicesCommand;
     private readonly ConcurrentDictionary<int,byte> queuedSlotOutputs=new();
-    private readonly ConcurrentDictionary<int,byte> attemptedSlotOutputs=new();
+    private readonly ConcurrentDictionary<int,CancellationTokenSource> attemptedSlotOutputs=new();
     public ICommand RefreshControllerDevicesCommand => refreshControllerDevicesCommand ??= new RelayCommand(_=>RefreshControllerDevicesAsync());
     public bool PrimaryBleControlsVisible => pro2Slots[0].IsBleInputSelected && PrimaryPhysical==null;
     public async Task RefreshControllerDevicesAsync(bool wait = false)
@@ -34,8 +34,7 @@ public sealed partial class MainViewModel
     private void ApplyDiscoveredControllers(IReadOnlyList<NintendoHidDevice> devices)
     {
         foreach(var slot in pro2Slots)
-            slot.UpdateDeviceChoices(devices.Where(d=>!pro2Slots.Any(other=>other.Index!=slot.Index &&
-                other.PhysicalInput is {IsRunning:true} source && string.Equals(source.Device.PhysicalId,d.PhysicalId,StringComparison.OrdinalIgnoreCase))));
+            slot.UpdateDeviceChoices(devices,pro2Slots);
     }
     private async Task ConnectConfiguredSlotAsync(Pro2ControllerSlot slot, CancellationToken token)
     {
@@ -71,7 +70,7 @@ public sealed partial class MainViewModel
         {
             await RefreshControllerDevicesAsync(wait:true);
             var selected=slot.PhysicalDeviceChoices.FirstOrDefault(d=>string.Equals(d.PhysicalId,slot.SelectedPhysicalId,StringComparison.OrdinalIgnoreCase));
-            if(selected==null) throw new InvalidOperationException("未找到所选的 "+slot.InputChoiceLabel+" 手柄。检查连接后刷新列表，再选择实体手柄。");
+            if(selected==null) throw new InvalidOperationException(slot.InputChoiceLabel+" · "+slot.DeviceChoiceHint);
             await ConnectPhysicalInputCoreAsync(slot,selected,token);
         }
         slot.RefreshFromSource(); RefreshCompactPresentation();
@@ -94,23 +93,49 @@ public sealed partial class MainViewModel
     }
     private void QueueSlotOutputResume(Pro2ControllerSlot slot)
     {
-        if(previewOnly || slot.VirtualDeviceRunning || attemptedSlotOutputs.ContainsKey(slot.Index) || !slot.InputSource.IsGameplayReady || !queuedSlotOutputs.TryAdd(slot.Index,0)) return;
+        // A queued callback belongs to one reconnect guard only. A paused, removed
+        // or reassigned slot must not inherit its callback or a previous failure.
+        var guard=slot.AutoReconnectCts;
+        if(previewOnly || guard==null || !CanResume() || !queuedSlotOutputs.TryAdd(slot.Index,0)) return;
+        bool CanResume() => guard is { IsCancellationRequested:false } && ReferenceEquals(slot.AutoReconnectCts,guard)
+            && slot.Enabled && slot.AutoReconnectEnabled && slot.PhysicalInput==null && slot.IsBleInputSelected
+            && !slot.VirtualDeviceRunning && slot.InputSource.IsGameplayReady
+            && !(attemptedSlotOutputs.TryGetValue(slot.Index,out var attempted) && ReferenceEquals(attempted,guard));
         async Task Resume()
         {
             try
             {
+                if(!CanResume() || Busy) return;
                 await RunExclusiveAsync("接入手柄 "+slot.Index+" 游戏输出",async token=>
                 {
-                    if(!slot.Enabled || !slot.AutoReconnectEnabled || slot.PhysicalInput!=null || !slot.IsBleInputSelected || !slot.InputSource.IsGameplayReady) return;
-                    if(!attemptedSlotOutputs.TryAdd(slot.Index,0)) return;
-                    await EnsureViiperReadyAsync(token);
-                    if(await StartSingleSlotSessionAsync(slot,RuntimeProfileForSlot(slot),token))
+                    if(!CanResume()) return;
+                    attemptedSlotOutputs[slot.Index]=guard;
+                    try
                     {
-                        Running=true; SetActiveMode(pro2Slots[0].SelectedMode);
+                        await EnsureViiperReadyAsync(token);
+                        if(!ReferenceEquals(slot.AutoReconnectCts,guard) || guard.IsCancellationRequested ||
+                            !slot.InputSource.IsGameplayReady)
+                        {
+                            attemptedSlotOutputs.TryRemove(slot.Index,out _);
+                            return;
+                        }
+                        if(!await StartSingleSlotSessionAsync(slot,RuntimeProfileForSlot(slot),token))
+                        {
+                            slot.LastConnectionError=slot.Status;
+                            return;
+                        }
+                        slot.LastConnectionError="";
+                        Running=true; SetActiveMode(pro2Slots[0].Session?.Profile.Mode ?? pro2Slots[0].SelectedMode);
                         if(HasPs5VirtualOutput) await ApplyDualSenseAudioGuardAsync(token);
                         slot.RefreshFromSource(); RefreshCompactPresentation();
                     }
-                });
+                    catch(OperationCanceledException) when(token.IsCancellationRequested) { throw; }
+                    catch(Exception error)
+                    {
+                        slot.LastConnectionError="游戏输出未就绪："+FirstLine(error.Message);
+                        throw;
+                    }
+                },isStartupAutomationOperation:true);
             }
             finally { queuedSlotOutputs.TryRemove(slot.Index,out _); }
         }

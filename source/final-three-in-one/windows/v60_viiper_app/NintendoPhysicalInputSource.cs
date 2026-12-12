@@ -36,7 +36,8 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
     private readonly SemaphoreSlim commandGate = new(1,1), nfcGate = new(1,1);
     private readonly SemaphoreSlim physicalOutputGate = new(1,1);
     private readonly CancellationTokenSource lifetime = new();
-    private readonly Channel<Pro2OutputPacket> outputs = Channel.CreateBounded<Pro2OutputPacket>(new BoundedChannelOptions(8)
+    private readonly record struct PendingFeedback(Pro2OutputPacket Packet, long Revision);
+    private readonly Channel<PendingFeedback> outputs = Channel.CreateBounded<PendingFeedback>(new BoundedChannelOptions(8)
         { SingleReader=false, SingleWriter=false, FullMode=BoundedChannelFullMode.DropOldest });
     private readonly Channel<byte[]> mcu = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(8)
         { SingleReader=true, SingleWriter=true, FullMode=BoundedChannelFullMode.DropOldest });
@@ -56,7 +57,11 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
     private long repeatedRaw, repeatedClock, clockChanges;
     private string lastGyroResult = "";
     private int sequence;
-    private double rumbleGain = 1;
+    private RumbleGainProfile rumbleGain = RumbleGainProfile.Unity;
+    private readonly object feedbackGate = new();
+    private long feedbackRevision;
+    private bool hasFeedback;
+    public RumbleGainProfile RumbleProfile => Volatile.Read(ref rumbleGain);
     private long cachedRateTicks;
     private double cachedRate;
     private int disposeStarted;
@@ -91,7 +96,7 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
             }
         }
     }
-    public string MetricsSummary => Format(Snapshot());
+    public string MetricsSummary => Format(Snapshot())+" "+RumbleProfile.Telemetry;
     public void SetDeadzones(StickDeadzoneSettings settings) { lock(gate) parser.SetDeadzones(settings); }
     public string StartGyroCalibration() { lock(gate) return parser.StartGyroCalibration(); }
     public string GyroCalibrationSummary { get { lock(gate) return parser.GyroCalibrationSummary; } }
@@ -103,7 +108,22 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
     public string StartStickCalibration(bool range) { lock(gate) return parser.StartStickCalibration(range); }
     public void CancelStickCalibration() { lock(gate) parser.CancelStickCalibration(); }
     public Pro2StickCalibrationResult CompleteStickCalibration(bool range) { lock(gate) return parser.CompleteStickCalibration(range); }
-    public void SetRumbleGain(double gain) => Volatile.Write(ref rumbleGain, double.IsFinite(gain) ? Math.Clamp(gain,0,3) : 1);
+    public void SetRumbleGain(double gain) => SetRumbleGain(new RumbleGainProfile(gain));
+    public void SetRumbleGain(RumbleGainProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        lock(feedbackGate)
+        {
+            RumbleGainProfile old=Interlocked.Exchange(ref rumbleGain,profile);
+            if(!hasFeedback || !IsOutputReady || old.SameOutput(profile)) return;
+            // A pending sample may already be waiting on physicalOutputGate.
+            // Invalidate it too, and never discard a queued stop without
+            // replacing it. No feedback is generated before the first command.
+            feedbackRevision++;
+            while(outputs.Reader.TryRead(out _)) Interlocked.Increment(ref outputSuperseded);
+            outputs.Writer.TryWrite(new(Pro2OutputPacketMapper.BuildOrdinaryPacket(0,0,"physical-gain-stop"),feedbackRevision));
+        }
+    }
     public async Task<bool> SetPlayerLightsAsync(byte mask,CancellationToken token)
     {
         if(!running||!initialized||!await nfcGate.WaitAsync(0,token).ConfigureAwait(false))return false;
@@ -248,20 +268,33 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
         { status="输入断开："+e.Message; log("[PHYSICAL_INPUT_DISCONNECTED] "+device.Kind+" "+e); lock(replyGate) reply?.TrySetException(e); }
         finally { running=false; initialized=false; outputs.Writer.TryComplete(); mcu.Writer.TryComplete(); }
     }
+    internal bool ShouldWaitForPhysicalInput()
+    {
+        lock (gate) return running && (nfcBusy || lastTicks != 0 && Stopwatch.GetElapsedTime(lastTicks).TotalSeconds < 2);
+    }
+
     public PhysicalInputSnapshot Snapshot()
     {
+        // Do not sort a five-second HID window under the input producer's lock.
+        (long Tick,double Gap)[] samples;
+        PhysicalInputSnapshot result;
         lock(gate)
         {
-            long now=Stopwatch.GetTimestamp(); var samples=stamps.ToArray();
+            long now=Stopwatch.GetTimestamp();
+            samples=stamps.ToArray();
             double seconds=samples.Length>1?Stopwatch.GetElapsedTime(samples[0].Tick,samples[^1].Tick).TotalSeconds:0;
             double age=lastTicks==0?double.PositiveInfinity:Stopwatch.GetElapsedTime(lastTicks,now).TotalMilliseconds;
             double hz=seconds>0 && age<1000?(samples.Length-1)/seconds:0;
-            double[] gaps=samples.Skip(1).Select(s=>s.Gap).Order().ToArray();
-            double P(double n)=>gaps.Length==0?0:gaps[Math.Clamp((int)Math.Ceiling(gaps.Length*n)-1,0,gaps.Length-1)];
-            return new(running,status,hz,age,total,rejected,drops,P(.5),P(.95),P(1),parser.Calibration,device.PhysicalId,nfcStatus);
+            result = new(running,status,hz,age,total,rejected,drops,0,0,0,parser.Calibration,device.PhysicalId,nfcStatus);
         }
+        if(samples.Length < 2) return result;
+        double[] gaps = new double[samples.Length - 1];
+        for (int i=0; i<gaps.Length; i++) gaps[i]=samples[i+1].Gap;
+        Array.Sort(gaps);
+        double P(double n)=>gaps[(int)Math.Ceiling(gaps.Length*n)-1];
+        return result with { GapP50=P(.5), GapP95=P(.95), GapMax=gaps[^1] };
     }
-    private string Format(PhysicalInputSnapshot s)=>FormattableString.Invariant($"kind={device.Kind} parsed_hz={s.Hz:F2} input_reports={s.Reports} non_input_reports={s.RejectedReports} gap_p50_ms={s.GapP50:F2} gap_p95_ms={s.GapP95:F2} gap_max_ms={s.GapMax:F2} queue_drops={s.QueueDrops} age_ms={s.AgeMs:F1} calibration={s.Calibration} count_scope=physical_reports_only imu_samples_not_button_reports=true nfc={s.NfcStatus} adjacent_identical_raw={Interlocked.Read(ref repeatedRaw)} adjacent_identical_device_clock={Interlocked.Read(ref repeatedClock)} device_clock_changes={Interlocked.Read(ref clockChanges)} output_writes={Interlocked.Read(ref outputWrites)} output_superseded={Interlocked.Read(ref outputSuperseded)} output_failures={Interlocked.Read(ref outputFailures)} pro1_to_pro2_frequency_mapping=pro2_log96 pro2_to_pro1_frequency_mapping=legacy_hz_proxy_unvalidated native_pro1_unity=byte_passthrough");
+    private string Format(PhysicalInputSnapshot s)=>FormattableString.Invariant($"kind={device.Kind} parsed_hz={s.Hz:F2} input_reports={s.Reports} non_input_reports={s.RejectedReports} gap_p50_ms={s.GapP50:F2} gap_p95_ms={s.GapP95:F2} gap_max_ms={s.GapMax:F2} queue_drops={s.QueueDrops} age_ms={s.AgeMs:F1} calibration={s.Calibration} count_scope=physical_reports_only imu_samples_not_button_reports=true nfc={s.NfcStatus} adjacent_identical_raw={Interlocked.Read(ref repeatedRaw)} adjacent_identical_device_clock={Interlocked.Read(ref repeatedClock)} device_clock_changes={Interlocked.Read(ref clockChanges)} output_writes={Interlocked.Read(ref outputWrites)} output_superseded={Interlocked.Read(ref outputSuperseded)} output_failures={Interlocked.Read(ref outputFailures)} pro1_to_pro2_frequency_mapping=pro2_log96 pro2_to_pro1_frequency_mapping=log96_inverse native_pro1_unity=byte_passthrough");
     public bool TryGetLatest(out GamepadState state,out TimeSpan age)
     { lock(gate) { state=latest.Clone(); age=lastTicks==0?TimeSpan.MaxValue:Stopwatch.GetElapsedTime(lastTicks); return IsRunning&&total>0; } }
     public bool TryGetNextFresh(out GamepadState state,out TimeSpan age)
@@ -292,25 +325,35 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
         if(packet.Report.Length!=64||packet.Report[0]!=2) { error="不支持的震动报告格式"; return false; }
         if(!device.IsPro1 && Pro2NativeRumbleEncoder.IsEmptyPro1Update(packet)) return true;
         // The writer is bounded; record locally discarded feedback explicitly.
-        while(outputs.Reader.Count>=7 && outputs.Reader.TryRead(out _)) Interlocked.Increment(ref outputSuperseded);
-        return outputs.Writer.TryWrite(packet);
+        lock(feedbackGate)
+        {
+            while(outputs.Reader.Count>=7 && outputs.Reader.TryRead(out _)) Interlocked.Increment(ref outputSuperseded);
+            hasFeedback=true;
+            return outputs.Writer.TryWrite(new(packet,feedbackRevision));
+        }
     }
     private async Task OutputLoopAsync(CancellationToken token)
     {
         try
         {
-            await foreach(var packet in outputs.Reader.ReadAllAsync(token).ConfigureAwait(false))
+            await foreach(var pending in outputs.Reader.ReadAllAsync(token).ConfigureAwait(false))
             {
                 if(nfcBusy) continue;
                 await physicalOutputGate.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
                 if(!IsOutputReady) continue;
+                RumbleGainProfile gain;
+                lock(feedbackGate)
+                {
+                    if(pending.Revision!=feedbackRevision) { Interlocked.Increment(ref outputSuperseded); continue; }
+                    gain=rumbleGain;
+                }
+                var packet=pending.Packet;
                 if(device.IsPro1)
                 {
-                    double gain=Volatile.Read(ref rumbleGain);
                     byte[] tones;
-                    try { tones=packet.NativePro1Rumble is {Length:8} native?Pro1PhysicalRumble.ScaleNative(native,gain):Pro1PhysicalRumble.FromPro2(packet.Report,gain); }
+                    try { tones=packet.NativePro1Rumble is {Length:8} native?Pro1PhysicalRumble.ScaleNative(native,gain,packet.Report):Pro1PhysicalRumble.FromPro2(packet.Report,gain); }
                     catch(NotSupportedException e)
                     {
                         Interlocked.Increment(ref outputFailures);
@@ -324,8 +367,15 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
                 {
                     byte[] report=new byte[64];
                     byte packetSequence=packet.PreserveNativePayload?(byte)0:NextSequence();
-                    if(!Pro2NativeRumbleEncoder.TryEncodeUsb(packet,report,packetSequence,Volatile.Read(ref rumbleGain),out string error))
-                    { Interlocked.Increment(ref outputFailures); log("[PHYSICAL_OUTPUT_REJECTED] "+error); continue; }
+                    if(!Pro2NativeRumbleEncoder.TryEncodeUsb(packet,report,packetSequence,gain,out string error))
+                    {
+                        Interlocked.Increment(ref outputFailures);
+                        log("[PHYSICAL_OUTPUT_REJECTED] "+error+" action=neutral");
+                        // Match BLE's safety behavior when a scaled payload is opaque.
+                        report.AsSpan().Clear();
+                        Pro2NativeRumbleEncoder.Neutralize(packet.Report).CopyTo(report,0);
+                        report[0]=0x02;
+                    }
                     await transport!.WriteAsync(report,token).ConfigureAwait(false);
                 }
                 Interlocked.Increment(ref outputWrites);

@@ -29,6 +29,21 @@ public sealed partial class MainViewModel
     }
 
     public IReadOnlyList<int> AutoSleepMinuteOptions => AutoSleepMinuteChoices;
+    public const string HostModeDetails = "仅本机游玩的无线 Pro2 生效，每只独立计时。休眠前可能写入本机配对记录，若 Switch 2 无法连接，请重新配对。";
+    public string HostModeDelaySummary => $"闲置 {AutoSleepMinutes} 分钟自动离线，按键唤醒并重连";
+    private string LiveHostModeStatus => AutoSleepEnabled ? $"主机模式 · 闲置 {AutoSleepMinutes} 分钟后休眠" : "";
+
+    private void RefreshHostModeTimers()
+    {
+        // Time spent idle before opting in (or shortening the delay) does not count.
+        // A sleeping pad still needs its existing listener until its next button press.
+        foreach (var slot in pro2Slots)
+        {
+            if (slot.IsSleeping || slot.PhysicalInput != null || !slot.InputSource.IsRunning) continue;
+            if (AutoSleepEnabled) slot.InputSource.ResetUserActivity();
+            slot.SleepStatus = LiveHostModeStatus;
+        }
+    }
 
     public bool AutoSleepEnabled
     {
@@ -37,6 +52,7 @@ public sealed partial class MainViewModel
         {
             if (userSettings.AutoSleepEnabled == value) return;
             userSettings.AutoSleepEnabled = value;
+            RefreshHostModeTimers();
             SaveUserSettings("[PRO2_SLEEP]");
             AppendLog("[PRO2_SLEEP] user_enabled=" + value + " idle_minutes=" + AutoSleepMinutes);
             OnPropertyChanged();
@@ -50,9 +66,11 @@ public sealed partial class MainViewModel
         {
             if (!AutoSleepMinuteChoices.Contains(value) || userSettings.AutoSleepMinutes == value) return;
             userSettings.AutoSleepMinutes = value;
+            if (AutoSleepEnabled) RefreshHostModeTimers();
             SaveUserSettings("[PRO2_SLEEP]");
             AppendLog("[PRO2_SLEEP] idle_minutes=" + value);
             OnPropertyChanged();
+            OnPropertyChanged(nameof(HostModeDelaySummary));
         }
     }
 
@@ -81,7 +99,7 @@ public sealed partial class MainViewModel
         state.Sleeping = false;
         state.WakeAdvertisement = null;
         slot.IsSleeping = false;
-        slot.SleepStatus = AutoSleepEnabled ? "自动休眠：每只手柄独立计时" : "";
+        slot.SleepStatus = LiveHostModeStatus;
         OnPropertyChanged(nameof(IsPrimarySleeping));
     }
 
@@ -104,7 +122,8 @@ public sealed partial class MainViewModel
         if (state.LastSleepAttemptTicks != 0 &&
             Stopwatch.GetElapsedTime(state.LastSleepAttemptTicks) < WakePairingRetryInterval) return false;
         int minutes = AutoSleepMinutes;
-        bool Eligible() => AutoSleepEnabled && slot.Enabled && source.IsRunning &&
+        bool Eligible() => AutoSleepEnabled && !Busy && IsLocalOutput && slot.Enabled && slot.PhysicalInput == null &&
+            source.IsRunning && !source.IsReadingNfc &&
             !source.IsCompatibilityOptimizationRunning &&
             string.Equals(source.ConnectedAddress, address, StringComparison.OrdinalIgnoreCase) &&
             source.UserIdleFor >= TimeSpan.FromMinutes(AutoSleepMinutes);
@@ -130,7 +149,7 @@ public sealed partial class MainViewModel
             }
             else
             {
-                slot.SleepStatus = "自动休眠暂缓：" + source.WakePairingAdvice;
+                if (AutoSleepEnabled) slot.SleepStatus = "主机模式暂缓休眠 · " + source.WakePairingAdvice;
                 return false;
             }
             return true;
@@ -161,7 +180,8 @@ public sealed partial class MainViewModel
         }, cancellationToken);
         if (result != Pro2SleepResult.Sleeping)
         {
-            if (result == Pro2SleepResult.CommandFailed) slot.SleepStatus = "休眠未确认，保留连接，稍后重试";
+            if (result == Pro2SleepResult.CommandFailed && AutoSleepEnabled)
+                slot.SleepStatus = "休眠未确认，保留连接，稍后重试";
             AppendLog("[PRO2_SLEEP] slot=" + slot.Index + " result=" + result + " forced_stop=false");
             return false;
         }

@@ -395,13 +395,13 @@ public sealed class DualSenseHapticAudioProcessor
         }
 
         (ushort lowFrequencyLeft, ushort lowRmsLeft) =
-            AnalyzeBand(spectralLeft, LowBinMin, LowBinMax, 0x112);
+            AnalyzeBand(spectralLeft, LowBinMin, LowBinMax, 160);
         (ushort highFrequencyLeft, ushort highRmsLeft) =
-            AnalyzeBand(spectralLeft, HighBinMin, HighBinMax, 0x187);
+            AnalyzeBand(spectralLeft, HighBinMin, HighBinMax, 320);
         (ushort lowFrequencyRight, ushort lowRmsRight) =
-            AnalyzeBand(spectralRight, LowBinMin, LowBinMax, 0x112);
+            AnalyzeBand(spectralRight, LowBinMin, LowBinMax, 160);
         (ushort highFrequencyRight, ushort highRmsRight) =
-            AnalyzeBand(spectralRight, HighBinMin, HighBinMax, 0x187);
+            AnalyzeBand(spectralRight, HighBinMin, HighBinMax, 320);
 
         ShiftSpectralWindow(spectralLeft);
         ShiftSpectralWindow(spectralRight);
@@ -424,11 +424,11 @@ public sealed class DualSenseHapticAudioProcessor
         packet = Pro2OutputPacketMapper.BuildRaw02Packet(
             ClampFrequency(lowFrequencyLeft, 70, 300),
             lowAmplitudeLeft,
-            ClampFrequency(highFrequencyLeft, 250, 511),
+            ClampFrequency(highFrequencyLeft, 250, 550),
             highAmplitudeLeft,
             ClampFrequency(lowFrequencyRight, 70, 300),
             lowAmplitudeRight,
-            ClampFrequency(highFrequencyRight, 250, 511),
+            ClampFrequency(highFrequencyRight, 250, 550),
             highAmplitudeRight,
             "dualsense-hd-audio");
         return true;
@@ -519,11 +519,5 @@ public sealed class DualSenseHapticAudioProcessor
     }
 
     private static ushort ClampFrequency(ushort value, ushort minimum, ushort maximum)
-    {
-        return value < minimum
-            ? minimum
-            : value > maximum
-                ? maximum
-                : value;
-    }
+        => Pro2RumbleFrequencyPolicy.FromEstimatedHz(value,minimum,maximum);
 }

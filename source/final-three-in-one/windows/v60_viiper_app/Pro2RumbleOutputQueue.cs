@@ -87,6 +87,10 @@ public sealed class Pro2RumbleOutputQueue
 
     public bool TryEnqueueNative(ReadOnlySpan<byte> report, double gain, long now,
         out byte[] packet, out string error, string source = "ns2pro-hd")
+        => TryEnqueueNative(report,new RumbleGainProfile(gain),now,out packet,out error,source);
+
+    public bool TryEnqueueNative(ReadOnlySpan<byte> report, RumbleGainProfile gain, long now,
+        out byte[] packet, out string error, string source = "ns2pro-hd")
     {
         packet = new byte[Pro2NativeRumbleEncoder.PacketSize];
         bool encoded = Pro2NativeRumbleEncoder.TryEncode(report, packet, gain, out _, out error);

@@ -53,8 +53,8 @@ internal static class BleOptimizationUiRegressionTests
         var title = (TextBlock)window.FindName("BleConnectionTitleText");
         var hint = (TextBlock)window.FindName("BleConnectionHintText");
         var summary = (TextBlock)window.FindName("BleOptimizationSummaryText");
-        check(title.GetBindingExpression(TextBlock.TextProperty)?.ParentBinding.Path.Path == nameof(MainViewModel.BleConnectionTitle) &&
-            hint.GetBindingExpression(TextBlock.TextProperty)?.ParentBinding.Path.Path == nameof(MainViewModel.BleConnectionHint) &&
+        check(title.GetBindingExpression(TextBlock.TextProperty)?.ParentBinding.Path.Path == nameof(MainViewModel.UnifiedConnectionTitle) && vm.UnifiedConnectionTitle == vm.BleConnectionTitle &&
+            hint.GetBindingExpression(TextBlock.TextProperty)?.ParentBinding.Path.Path == nameof(MainViewModel.UnifiedConnectionHint) && vm.UnifiedConnectionHint == vm.BleConnectionHint &&
             summary.GetBindingExpression(TextBlock.TextProperty)?.ParentBinding.Path.Path == nameof(MainViewModel.BleOptimizationSummary),
             "home optimization progress binds source-backed connection text and measured summary");
         var button = (Button)window.FindName("BleAutoOptimizeButton");

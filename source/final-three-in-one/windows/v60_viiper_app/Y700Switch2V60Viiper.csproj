@@ -12,10 +12,10 @@
     <AssemblyTitle>PRO2 手柄助手</AssemblyTitle>
     <Product>PRO2 手柄助手</Product>
     <Description>适用于 Windows 10 / 11 x64 的 Pro2 纯软件手柄助手，支持 Pro2、Pro1、Xbox 与 PS5 兼容模式</Description>
-    <Version>4.0.0</Version>
-    <AssemblyVersion>4.0.0.0</AssemblyVersion>
-    <FileVersion>4.0.0.0</FileVersion>
-    <InformationalVersion>4.0.0-switch-nfc</InformationalVersion>
+    <Version>4.4.0</Version>
+    <AssemblyVersion>4.4.0.0</AssemblyVersion>
+    <FileVersion>4.4.0.0</FileVersion>
+    <InformationalVersion>4.4.0-ultra</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PublishSingleFile>true</PublishSingleFile>
@@ -38,9 +38,9 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(CompatibilityRendering)' == 'true'">
     <DefineConstants>$(DefineConstants);PRO2_COMPATIBILITY_RENDERING</DefineConstants>
-    <InformationalVersion>4.0.0-switch-nfc-ui-compatible</InformationalVersion>
-    <AssemblyTitle>PRO2 手柄助手 · 兼容启动版</AssemblyTitle>
-    <Product>PRO2 手柄助手 · 兼容启动版</Product>
+    <InformationalVersion>4.4.0-ultra-ui-compatible</InformationalVersion>
+    <AssemblyTitle>PRO2 手柄助手 · Ultra</AssemblyTitle>
+    <Product>PRO2 手柄助手 · Ultra</Product>
   </PropertyGroup>
   <PropertyGroup Condition="'$(BatteryReadExperiment)' == 'true'">
     <DefineConstants>$(DefineConstants);PRO2_BATTERY_READ_EXPERIMENT</DefineConstants>
@@ -83,5 +83,3 @@
     <DefineConstants>$(DefineConstants);EMBED_UPSTREAM_REALTEK</DefineConstants>
   </PropertyGroup>
 </Project>
-
-

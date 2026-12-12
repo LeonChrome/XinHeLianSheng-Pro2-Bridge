@@ -3,210 +3,326 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Y700Switch2V60Viiper"
         Title="PRO2 手柄助手" Width="1040" Height="820" MinWidth="720" MinHeight="560"
-        WindowStartupLocation="CenterScreen" Background="#F5F7F6"
-        Foreground="#192824" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14"
+        WindowStartupLocation="CenterScreen" Background="#F3F7F5"
+        Foreground="#123E35" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
     <Window.Resources>
+        <ResourceDictionary>
+        <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="UltraTheme.xaml"/><ResourceDictionary Source="HomeRouteTheme.xaml"/></ResourceDictionary.MergedDictionaries>
         <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
         <local:RearKeyColumnsConverter x:Key="RearColumns"/>
-        <SolidColorBrush x:Key="Muted" Color="#667870"/>
         <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="FontWeight" Value="Normal"/></Style>
-        <Style x:Key="MutedText" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
-            <Setter Property="FontSize" Value="12"/>
-        </Style>
-        <Style TargetType="Button">
-            <Setter Property="Padding" Value="16,10"/>
-            <Setter Property="Margin" Value="0,0,8,8"/>
-            <Setter Property="Background" Value="White"/>
-            <Setter Property="BorderBrush" Value="#DFE7E2"/>
-            <Setter Property="Foreground" Value="#253C32"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value><ControlTemplate TargetType="Button">
-                    <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="10"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ButtonBorder" Property="Opacity" Value="0.82"/></Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#468872"/></Trigger>
-                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ButtonBorder" Property="Opacity" Value="0.38"/></Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate></Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="#183D31"/>
-            <Setter Property="BorderBrush" Value="#183D31"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-        </Style>
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="White"/>
-            <Setter Property="BorderBrush" Value="#E2E9E4"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="16"/>
-            <Setter Property="Padding" Value="24"/>
-            <Setter Property="Margin" Value="0,0,0,16"/>
-        </Style>
         <Style x:Key="SettingsCard" TargetType="Border" BasedOn="{StaticResource Card}">
             <Setter Property="Padding" Value="12"/>
             <Setter Property="Margin" Value="0,0,0,12"/>
         </Style>
-        <Style x:Key="ModeCard" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="Padding" Value="18,20"/>
-            <Setter Property="VerticalContentAlignment" Value="Top"/>
+        <Style x:Key="HomeMetrics" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="Padding" Value="17,13"/>
+            <Setter Property="Margin" Value="0,5,0,10"/>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding HasLowRateWarning}" Value="True"><Setter Property="Padding" Value="18,8"/></DataTrigger>
-                <DataTrigger Binding="{Binding ShowWin10BleHomePanel}" Value="True"><Setter Property="Padding" Value="18,8"/></DataTrigger>
-                <DataTrigger Binding="{Binding HasVirtualOutputWarning}" Value="True"><Setter Property="Padding" Value="18,8"/></DataTrigger>
+                <DataTrigger Binding="{Binding HasLowRateWarning}" Value="True"><Setter Property="Padding" Value="17,7"/><Setter Property="Margin" Value="0,0,0,6"/></DataTrigger>
+                <DataTrigger Binding="{Binding ShowWin10BleHomePanel}" Value="True"><Setter Property="Padding" Value="17,7"/><Setter Property="Margin" Value="0,0,0,6"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ModeCard" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="10,12"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+                <Border x:Name="Tile" CornerRadius="11" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                    <Grid>
+                        <ContentPresenter HorizontalAlignment="Center"/>
+                        <Border x:Name="Indicator" HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="8" Width="16" Height="16" Background="{StaticResource Accent}" Visibility="Collapsed">
+                            <Path Data="M1,5 L4,8 L10,1" Stroke="White" StrokeThickness="1.6" Width="10" Height="8" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="#67A690"/></Trigger>
+                    <Trigger Property="Tag" Value="active"><Setter TargetName="Indicator" Property="Visibility" Value="Visible"/><Setter TargetName="Tile" Property="BorderBrush" Value="{StaticResource Accent}"/><Setter TargetName="Tile" Property="Background" Value="{StaticResource Tint}"/></Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="#083329"/></Trigger>
+                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Tile" Property="Opacity" Value=".8"/></Trigger>
+                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Tile" Property="Opacity" Value=".5"/></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasLowRateWarning}" Value="True"><Setter Property="Padding" Value="10,7"/></DataTrigger>
+                <DataTrigger Binding="{Binding ShowWin10BleHomePanel}" Value="True"><Setter Property="Padding" Value="10,7"/></DataTrigger>
             </Style.Triggers>
         </Style>
         <Style TargetType="TabItem">
-            <Setter Property="Padding" Value="20,10"/>
-            <Setter Property="Margin" Value="0,0,8,0"/>
-            <Setter Property="Foreground" Value="#667870"/>
-            <Setter Property="Template">
-                <Setter.Value><ControlTemplate TargetType="TabItem">
-                    <Border x:Name="TabBorder" CornerRadius="8" Padding="{TemplateBinding Padding}" Background="Transparent">
+            <Setter Property="Padding" Value="15,9"/><Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="Foreground" Value="#516B63"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+                <Border x:Name="TabBorder" CornerRadius="9" BorderThickness="1" BorderBrush="Transparent" Padding="{TemplateBinding Padding}" Background="Transparent">
+                    <StackPanel Orientation="Horizontal">
+                        <Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path Data="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        </Viewbox>
                         <ContentPresenter ContentSource="Header"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsSelected" Value="True">
-                            <Setter Property="Foreground" Value="#183D31"/>
-                            <Setter Property="FontWeight" Value="SemiBold"/>
-                            <Setter TargetName="TabBorder" Property="Background" Value="#E7EDE8"/>
-                        </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabBorder" Property="BorderBrush" Value="#468872"/><Setter TargetName="TabBorder" Property="BorderThickness" Value="1"/></Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate></Setter.Value>
-            </Setter>
+                    </StackPanel>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabBorder" Property="Background" Value="#E6EEEA"/></Trigger>
+                    <Trigger Property="IsSelected" Value="True">
+                        <Setter Property="Foreground" Value="#105F49"/><Setter Property="FontWeight" Value="SemiBold"/>
+                        <Setter TargetName="TabBorder" Property="Background" Value="White"/><Setter TargetName="TabBorder" Property="BorderBrush" Value="#CCDDD5"/>
+                    </Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabBorder" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
         </Style>
-        <Style TargetType="CheckBox">
-            <Setter Property="Margin" Value="0,10,0,10"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-        </Style>
-        <Style TargetType="ComboBox"><Setter Property="Padding" Value="8"/><Setter Property="Margin" Value="0,6,0,12"/></Style>
         <Style x:Key="NumberInput" TargetType="TextBox">
             <Setter Property="Padding" Value="9,7"/><Setter Property="Margin" Value="0,7,12,0"/>
-            <Setter Property="BorderBrush" Value="#DFE7E2"/><Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="#DCE7E2"/><Setter Property="BorderThickness" Value="1"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
         <Style x:Key="RearChoice" TargetType="CheckBox">
             <Setter Property="Margin" Value="0,0,8,8"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
-                <Border x:Name="KeyBorder" CornerRadius="8" Background="#F6F8F7" BorderBrush="#DFE7E2" BorderThickness="1" Padding="8,9">
+                <Border x:Name="KeyBorder" CornerRadius="8" Background="#F6F8F7" BorderBrush="#DCE7E2" BorderThickness="1" Padding="8,9">
                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
                 <ControlTemplate.Triggers>
-                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="KeyBorder" Property="Background" Value="#E4F0E8"/><Setter TargetName="KeyBorder" Property="BorderBrush" Value="#699980"/><Setter Property="Foreground" Value="#183D31"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="KeyBorder" Property="Background" Value="#E4F0E8"/><Setter TargetName="KeyBorder" Property="BorderBrush" Value="#699980"/><Setter Property="Foreground" Value="#123E35"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
                     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="KeyBorder" Property="BorderBrush" Value="#699980"/></Trigger>
-                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="KeyBorder" Property="BorderBrush" Value="#183D31"/><Setter TargetName="KeyBorder" Property="BorderThickness" Value="2"/></Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="KeyBorder" Property="BorderBrush" Value="#123E35"/><Setter TargetName="KeyBorder" Property="BorderThickness" Value="2"/></Trigger>
                 </ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
         </Style>
         <DataTemplate DataType="{x:Type local:RearButtonEditor}"><local:RearButtonEditorView/></DataTemplate>
+        </ResourceDictionary>
     </Window.Resources>
-    <Grid Margin="28,22,28,16">
+    <Grid Margin="24,18,24,12">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <Grid Margin="0,0,0,20">
+        <Grid Margin="0,0,0,13">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="#183D31" CornerRadius="10" Width="36" Height="36" Margin="0,0,12,0">
-                    <TextBlock Text="P" Foreground="White" FontWeight="Bold" FontSize="21" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Border Background="{StaticResource DeepGreen}" CornerRadius="11" Width="40" Height="38" Margin="0,0,11,0">
+                    <Canvas Width="28" Height="22">
+                        <Path Data="M3,7 Q4,3 9,4 L19,4 Q24,3 25,7 L27,16 C28,22 23,21 19,15 H9 C5,21 0,22 1,16 Z" Stroke="White" StrokeThickness="1.8" StrokeLineJoin="Round"/>
+                        <Path Data="M5.5,10 L10.5,10 M8,7.5 L8,12.5" Stroke="White" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        <Ellipse Fill="#9AF5B9" Width="3" Height="3" Canvas.Left="17" Canvas.Top="9"/>
+                        <Ellipse Fill="#9AF5B9" Width="3" Height="3" Canvas.Left="20" Canvas.Top="6.5"/>
+                    </Canvas>
                 </Border>
-                <TextBlock Text="PRO2 手柄助手" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
+                <TextBlock Text="PRO2 手柄助手" FontWeight="SemiBold" FontSize="20" VerticalAlignment="Center"/>
+                <Border Background="#D6EBE2" CornerRadius="5" Margin="10,2,0,0" Padding="7,3" VerticalAlignment="Center">
+                    <TextBlock Text="ULTRA" FontWeight="Bold" FontSize="11" Foreground="#0B6149"/>
+                </Border>
             </StackPanel>
-            <Border Grid.Column="1" CornerRadius="16" Background="#E7EDE8" Padding="13,7" VerticalAlignment="Center">
-                <TextBlock Text="{Binding UnifiedStateText}" FontSize="12" Foreground="#315847"/>
-            </Border>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="InputMonitorButton" Content="输入测试" Click="OpenMonitor_Click" Margin="0,0,10,0" FontSize="13" Padding="12,6" ToolTip="检查按键、摇杆与体感 · Ctrl+T"/>
+                <Border CornerRadius="9" Background="#E4EEE8" Padding="13,7" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal"><Ellipse Fill="{Binding StatusLight}" Width="8" Height="8" Margin="0,0,7,0"/><TextBlock Text="{Binding UnifiedStateText}" FontSize="13" Foreground="#244E41"/></StackPanel>
+                </Border>
+            </StackPanel>
         </Grid>
-        <TabControl x:Name="MainTabs" Grid.Row="1" Background="Transparent" BorderThickness="0" Padding="0,18,0,0">
-            <TabItem Header="手柄" AutomationProperties.Name="手柄">
+        <TabControl x:Name="MainTabs" Grid.Row="1" Background="Transparent" BorderThickness="0" Padding="0,12,0,0">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <Grid KeyboardNavigation.TabNavigation="Local">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                        <StackPanel Orientation="Horizontal" IsItemsHost="True" KeyboardNavigation.TabIndex="1" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1" Margin="{TemplateBinding Padding}" ContentSource="SelectedContent" KeyboardNavigation.TabIndex="2"/>
+                    </Grid>
+                </ControlTemplate>
+            </TabControl.Template>
+            <TabItem Tag="M2,6 Q3,2 7,3 H15 Q19,2 20,6 L22,14 Q22,19 16,13 H6 Q0,19 0,14 Z M4,8 H9 M6.5,5.5 V10.5 M14,9 h1 M16,6 h1" Header="手柄" AutomationProperties.Name="手柄">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <ScrollViewer x:Name="HomeScrollViewer" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" ScrollChanged="HomeScrollViewer_ScrollChanged">
                     <StackPanel Margin="0,0,4,0">
-                        <WrapPanel Margin="0,0,0,8" IsEnabled="{Binding CanOperate}">
-                            <Button Content="本机游玩" Command="{Binding SelectOutputDestinationCommand}" CommandParameter="local">
-                                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Style.Triggers><DataTrigger Binding="{Binding IsLocalOutput}" Value="True"><Setter Property="Background" Value="#DDEBE2"/><Setter Property="BorderBrush" Value="#699980"/></DataTrigger></Style.Triggers></Style></Button.Style>
-                            </Button>
-                            <Button x:Name="BluetoothOutputButton" Content="蓝牙转发至其他设备" Command="{Binding SelectOutputDestinationCommand}" CommandParameter="bluetooth">
-                                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Style.Triggers><DataTrigger Binding="{Binding IsBluetoothOutput}" Value="True"><Setter Property="Background" Value="#DDEBE2"/><Setter Property="BorderBrush" Value="#699980"/></DataTrigger></Style.Triggers></Style></Button.Style>
-                            </Button>
-                        </WrapPanel>
-                        <Border>
-                            <Border.Style><Style TargetType="Border" BasedOn="{StaticResource Card}">
-                                <Setter Property="Padding" Value="18"/><Setter Property="Margin" Value="0,0,0,14"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasLowRateWarning}" Value="True"><Setter Property="Padding" Value="10"/><Setter Property="Margin" Value="0,0,0,8"/></DataTrigger>
-                                    <DataTrigger Binding="{Binding ShowWin10BleHomePanel}" Value="True"><Setter Property="Padding" Value="10"/><Setter Property="Margin" Value="0,0,0,8"/></DataTrigger>
-                                    <DataTrigger Binding="{Binding HasVirtualOutputWarning}" Value="True"><Setter Property="Padding" Value="10"/><Setter Property="Margin" Value="0,0,0,8"/></DataTrigger>
-                                </Style.Triggers>
-                            </Style></Border.Style>
+                        <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock x:Name="BleConnectionTitleText" Text="{Binding UnifiedConnectionTitle}" FontSize="23" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="BleConnectionHintText" Text="{Binding UnifiedConnectionHint}" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,4,0,0" LineHeight="18">
-                                    <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasLowRateWarning}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                        <DataTrigger Binding="{Binding ShowWin10BleHomePanel}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                        <DataTrigger Binding="{Binding HasVirtualOutputWarning}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                    </Style.Triggers></Style></TextBlock.Style>
-                                </TextBlock>
-                                <local:ControllerConnectionView x:Name="PrimaryConnectionView" DataContext="{Binding Pro2Slots[0]}" ShowHint="False" ShowHeading="False" Margin="0,8,0,0">
-                                    <local:ControllerConnectionView.Style><Style TargetType="local:ControllerConnectionView">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding DataContext.IsBluetoothOutput, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="Compact" Value="True"/></DataTrigger>
-                                            <DataTrigger Binding="{Binding DataContext.HasLowRateWarning, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="Compact" Value="True"/></DataTrigger>
-                                            <DataTrigger Binding="{Binding DataContext.ShowWin10BleHomePanel, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="Compact" Value="True"/></DataTrigger>
-                                            <DataTrigger Binding="{Binding DataContext.HasVirtualOutputWarning, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="Compact" Value="True"/></DataTrigger>
-                                        </Style.Triggers>
-                                    </Style></local:ControllerConnectionView.Style>
-                                </local:ControllerConnectionView>
+                                <Border Background="{StaticResource DeepGreen}" CornerRadius="13,13,0,0" Padding="17,9">
+                                    <DockPanel>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="BleConnectionTitleText" Foreground="White" Text="{Binding UnifiedConnectionTitle}" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="BleConnectionHintText" Text="{Binding UnifiedConnectionHint}" TextWrapping="Wrap" Foreground="#C9F0E1" FontSize="12" Margin="0,4,0,0" LineHeight="18">
+                                                <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasLowRateWarning}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                    <DataTrigger Binding="{Binding ShowWin10BleHomePanel}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                    <DataTrigger Binding="{Binding HasVirtualOutputWarning}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                </Style.Triggers></Style></TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Grid x:Name="HomeFlow" Margin="12,10,12,10" IsEnabled="{Binding CanOperate}">
+                                    <Grid.Style>
+                                        <Style TargetType="Grid">
+                                            <Setter Property="Height" Value="116"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasLowRateWarning}" Value="True"><Setter Property="Height" Value="103"/></DataTrigger>
+                                                <DataTrigger Binding="{Binding ShowWin10BleHomePanel}" Value="True"><Setter Property="Height" Value="103"/></DataTrigger>
+                                                <DataTrigger Binding="{Binding HasVirtualOutputWarning}" Value="True"><Setter Property="Height" Value="103"/></DataTrigger>
+                                                <DataTrigger Binding="{Binding IsBluetoothOutput}" Value="True"><Setter Property="Height" Value="103"/></DataTrigger>
+                                                <DataTrigger Binding="{Binding Pro2Slots[0].IsPhysicalInputSelected}" Value="True"><Setter Property="Height" Value="103"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Grid.Style>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="28"/><ColumnDefinition Width="1.16*"/><ColumnDefinition Width="28"/><ColumnDefinition Width="1.18*"/></Grid.ColumnDefinitions>
+                                    <DockPanel IsEnabled="{Binding Pro2Slots[0].CanChangeConnection}">
+                                        <StackPanel DockPanel.Dock="Top"><TextBlock Style="{StaticResource RouteHeading}"><Run Foreground="#168361">01</Run><Run Text="  连接方式"/></TextBlock></StackPanel>
+                                        <UniformGrid Columns="2">
+                                            <Button x:Name="UseUsbButton" Style="{StaticResource RouteChoice}" Tag="{Binding HomeUsb}" Command="{Binding SelectHomeStepCommand}"
+                                                        CommandParameter="usb" AutomationProperties.Name="USB 有线" Click="HomeRoute_Click" MouseEnter="HomeRoute_Hover" >
+                                                    <StackPanel>
+                                                        <Viewbox Height="46" Width="84" Stretch="Uniform">
+                                                            <Canvas Width="58" Height="46">
+                                                                <Path Style="{StaticResource RouteStroke}" Data="M19,5 Q19,3 21,3 H32 Q34,3 34,5 V12 H19 Z M23,7 H30 M16,12 H37 V22 Q37,27 32,27 H21 Q16,27 16,22 Z M23,27 V32 H30 V27 M26.5,32 V34 C26.5,44 41,44 41,34 V31 Q41,24 49,24 H52"/>
+                                                                <Path Style="{StaticResource RouteStroke}" Data="M22,18 H31 M22,21 H28" StrokeThickness="1.4" Opacity=".65"/>
+                                                            </Canvas>
+                                                        </Viewbox>
+                                                        <TextBlock Text="USB 有线" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            <Button x:Name="UseWirelessButton" Style="{StaticResource RouteChoice}" Tag="{Binding HomeWireless}" Command="{Binding SelectHomeStepCommand}"
+                                                        CommandParameter="wireless" AutomationProperties.Name="蓝牙" Click="HomeRoute_Click" MouseEnter="HomeRoute_Hover" >
+                                                    <StackPanel>
+                                                        <Viewbox Height="46" Width="84" Stretch="Uniform">
+                                                            <Canvas Width="58" Height="46">
+                                                                <Path Style="{StaticResource RouteStroke}" StrokeThickness="2.6" Data="M20,14 L37,31 L27,41 V5 L37,15 L20,32"/>
+                                                                <Path Style="{StaticResource RouteStroke}" Data="M13,16 Q8,23 13,30 M45,16 Q50,23 45,30" Opacity=".85"/>
+                                                                <Path Style="{StaticResource RouteStroke}" Data="M7,11 Q-1,23 7,35 M51,11 Q59,23 51,35" Opacity=".42"/>
+                                                            </Canvas>
+                                                        </Viewbox>
+                                                        <TextBlock Text="蓝牙" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </Button>
+                                        </UniformGrid>
+                                    </DockPanel>
+                                    <Path Grid.Column="1" Style="{StaticResource RouteArrow}" x:Name="FirstArrow"/>
+                                    <DockPanel Grid.Column="2" x:Name="ModelStage" IsEnabled="{Binding Pro2Slots[0].CanChangeConnection}">
+                                        <StackPanel DockPanel.Dock="Top"><TextBlock Style="{StaticResource RouteHeading}"><Run Foreground="#168361">02</Run><Run Text="  手柄型号"/></TextBlock></StackPanel>
+                                        <UniformGrid Columns="2">
+                                            <UniformGrid.Resources>
+                                                <LinearGradientBrush x:Key="RouteActiveFill" StartPoint="0,0" EndPoint="0,1">
+                                                    <GradientStop Offset=".67" Color="White"/>
+                                                    <GradientStop Offset=".88" Color="#DEF4E9"/>
+                                                </LinearGradientBrush>
+                                            </UniformGrid.Resources>
+                                            <Button x:Name="UsePro2Button" Background="White" Style="{StaticResource RouteChoice}" Tag="{Binding HomePro2}" Command="{Binding SelectHomeStepCommand}"
+                                                        CommandParameter="pro2" AutomationProperties.Name="Pro2" Click="HomeRoute_Click" MouseEnter="HomeRoute_Hover" >
+                                                    <StackPanel>
+                                                        <Viewbox Height="46" Width="84" Stretch="Uniform">
+                                                            <Rectangle Width="88" Height="53" RenderOptions.BitmapScalingMode="HighQuality"><Rectangle.Fill><ImageBrush ImageSource="{Binding Pro2Artwork}" Viewbox="0,0.14,1,0.72" Stretch="Uniform"/></Rectangle.Fill></Rectangle>
+                                                        </Viewbox>
+                                                        <TextBlock Text="Pro2" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            <Button x:Name="UsePro1Button" Background="White" Style="{StaticResource RouteChoice}" Tag="{Binding HomePro1}" Command="{Binding SelectHomeStepCommand}"
+                                                        CommandParameter="pro1" AutomationProperties.Name="Pro1" Click="HomeRoute_Click" MouseEnter="HomeRoute_Hover" >
+                                                    <StackPanel>
+                                                        <Viewbox Height="46" Width="84" Stretch="Uniform">
+                                                            <Rectangle Width="88" Height="53" RenderOptions.BitmapScalingMode="HighQuality"><Rectangle.Fill><ImageBrush ImageSource="{Binding HomePro1Artwork}" Viewbox="0.20,0,0.60,1" Stretch="Uniform"/></Rectangle.Fill></Rectangle>
+                                                        </Viewbox>
+                                                        <TextBlock Text="Pro1" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </Button>
+                                        </UniformGrid>
+                                    </DockPanel>
+                                    <Path Grid.Column="3" Style="{StaticResource RouteArrow}" x:Name="SecondArrow"/>
+                                    <DockPanel Grid.Column="4" x:Name="DestinationStage">
+                                        <DockPanel DockPanel.Dock="Top" Height="26">
+                                            <Button x:Name="DualRadioOptionsButton" DockPanel.Dock="Right" Padding="5,0" Margin="0,-1,3,5" FontSize="11" Background="#F0F7F3" BorderThickness="0"
+                                                    Command="{Binding SelectHomeStepCommand}" CommandParameter="dual" Visibility="{Binding HomeDualToggleVisible,Converter={StaticResource BoolVisibility}}"
+                                                    AutomationProperties.Name="双蓝牙转发选项" ToolTip="双蓝牙转发需要两只适配器，一只接收，一只发射。" Click="HomeRoute_Click">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding HomeDualLabel}" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                                    <Path Data="M0,1 L4,5 L8,1" Stroke="#136D58" StrokeThickness="1.5" VerticalAlignment="Center" RenderTransformOrigin=".5,.5">
+                                                        <Path.Style><Style TargetType="Path"><Style.Triggers><DataTrigger Binding="{Binding HomeOfferRelay}" Value="True"><Setter Property="RenderTransform"><Setter.Value><RotateTransform Angle="180"/></Setter.Value></Setter></DataTrigger></Style.Triggers></Style></Path.Style>
+                                                    </Path>
+                                                </StackPanel>
+                                            </Button>
+                                            <TextBlock Style="{StaticResource RouteHeading}"><Run Foreground="#168361">03</Run><Run Text="  使用设备"/></TextBlock>
+                                        </DockPanel>
+                                        <UniformGrid Rows="1">
+                                            <Button x:Name="LocalOutputButton" Style="{StaticResource RouteChoice}" Tag="{Binding IsLocalOutput}" Command="{Binding SelectOutputDestinationCommand}"
+                                                        CommandParameter="local" AutomationProperties.Name="本机电脑" Click="HomeRoute_Click" MouseEnter="HomeRoute_Hover" ToolTip="在这台电脑上玩游戏">
+                                                    <StackPanel>
+                                                        <Viewbox Height="46" Width="84" Stretch="Uniform">
+                                                            <Canvas Width="58" Height="46">
+                                                                <Path Style="{StaticResource RouteStroke}" Data="M8,6 H50 Q53,6 53,9 V30 Q53,33 50,33 H8 Q5,33 5,30 V9 Q5,6 8,6 Z M6,27 H52 M25,33 L24,40 M33,33 L34,40 M19,40 H39"/>
+                                                                <Path Style="{StaticResource RouteStroke}" StrokeThickness="1.6" Data="M21,15 Q22,12 25,12 H33 Q36,12 37,15 L38,20 Q38,23 35,21 L32,19 H26 L23,21 Q20,23 20,20 Z M23,16 H27 M25,14 V18 M32,16 h0.1 M35,15 h0.1"/>
+                                                            </Canvas>
+                                                        </Viewbox>
+                                                        <TextBlock Text="本机电脑" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            <Grid Visibility="{Binding HomeOfferRelay,Converter={StaticResource BoolVisibility}}">
+                                                <Button x:Name="BluetoothOutputButton" Style="{StaticResource RouteChoice}" Tag="{Binding IsBluetoothOutput}" Command="{Binding SelectOutputDestinationCommand}"
+                                                        CommandParameter="bluetooth" AutomationProperties.Name="{Binding HomeRelayLabel}" Click="HomeRoute_Click" MouseEnter="HomeRoute_Hover" ToolTip="{Binding HomeDestinationHint}">
+                                                    <StackPanel>
+                                                        <Viewbox Height="46" Width="84" Stretch="Uniform">
+                                                            <Canvas Width="74" Height="46">
+                                                                <Path Style="{StaticResource RouteStroke}" Data="M3,16 L16,29 L8,37 V9 L16,17 L3,30 M22,17 Q27,23 22,29 M28,13 Q36,23 28,33" />
+                                                                <Path Style="{StaticResource RouteStroke}" Data="M41,10 H65 Q69,10 69,14 V32 Q69,36 65,36 H41 Q37,36 37,32 V14 Q37,10 41,10 Z M45,10 V36 M61,10 V36 M40,18 h2 M41,17 v2 M65,18 h.1 M65,26 h.1"/>
+                                                            </Canvas>
+                                                        </Viewbox>
+                                                        <TextBlock Text="{Binding HomeRelayLabel}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+                                        </UniformGrid>
+                                    </DockPanel>
+                                </Grid>
+                                <local:ControllerConnectionView x:Name="PrimaryConnectionView" DataContext="{Binding Pro2Slots[0]}" ShowHint="False" ShowHeading="False" ShowChoices="False" Margin="16,0,16,6"/>
+                                <DockPanel x:Name="HomeHostModePanel" Margin="16,0,16,10"
+                                           Visibility="{Binding ShowManualConnection, Converter={StaticResource BoolVisibility}}"
+                                           ToolTip="{x:Static local:MainViewModel.HostModeDetails}">
+                                    <CheckBox x:Name="HomeHostModeSwitch" Content="主机模式" IsChecked="{Binding AutoSleepEnabled, Mode=TwoWay}"
+                                              VerticalAlignment="Center" Margin="0,0,12,0" FontWeight="SemiBold"
+                                              AutomationProperties.HelpText="{x:Static local:MainViewModel.HostModeDetails}"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="Switch 2 可能需重新配对" VerticalAlignment="Center"
+                                               Foreground="#80561F" FontSize="12" Margin="10,0,0,0"/>
+                                    <TextBlock x:Name="HomeHostModeSummary" Text="{Binding HostModeDelaySummary}" Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
+                                </DockPanel>
                             </StackPanel>
                         </Border>
-                        <TextBlock Text="以哪种手柄身份游玩？" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock Text="输出模式" FontSize="15" FontWeight="SemiBold" DockPanel.Dock="Left" Margin="0,0,10,0"/>
+                            <TextBlock Text="{Binding OutputRouteText}" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                        </DockPanel>
                         <Grid IsEnabled="{Binding CanOperate}">
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                             <Button Command="{Binding SelectCompactModeCommand}" CommandParameter="Pro2" AutomationProperties.Name="Steam / Pro2 模式" IsEnabled="{Binding CanUseNativePro2Output}" ToolTip="原生 Pro2 身份供本机使用；蓝牙外发请选择 Pro1、Xbox 或 PS5">
-                                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource ModeCard}"><Style.Triggers><DataTrigger Binding="{Binding IsPro2Selected}" Value="True"><Setter Property="Background" Value="#EAF2EC"/><Setter Property="BorderBrush" Value="#699980"/></DataTrigger></Style.Triggers></Style></Button.Style>
-                                <StackPanel><TextBlock Text="Steam / Pro2" FontSize="17" FontWeight="SemiBold"/><TextBlock Text="Steam Input · 陀螺仪" Style="{StaticResource MutedText}" Margin="0,7,0,0"/></StackPanel>
+                                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource ModeCard}"><Style.Triggers><DataTrigger Binding="{Binding IsPro2Selected}" Value="True"><Setter Property="Tag" Value="active"/><Setter Property="Background" Value="#E4F4ED"/><Setter Property="BorderBrush" Value="#126B55"/></DataTrigger></Style.Triggers></Style></Button.Style>
+                                <StackPanel><TextBlock Text="Steam / Pro2" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/><TextBlock Text="Steam Input · 陀螺仪" Style="{StaticResource MutedText}" HorizontalAlignment="Center" Margin="0,4,0,0"/></StackPanel>
                             </Button>
                             <Button Grid.Column="1" Command="{Binding SelectCompactModeCommand}" CommandParameter="Pro1" AutomationProperties.Name="Pro1 模式">
-                                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource ModeCard}"><Style.Triggers><DataTrigger Binding="{Binding IsPro1Selected}" Value="True"><Setter Property="Background" Value="#EAF2EC"/><Setter Property="BorderBrush" Value="#699980"/></DataTrigger></Style.Triggers></Style></Button.Style>
-                                <StackPanel><TextBlock Text="Pro1" FontSize="17" FontWeight="SemiBold"/><TextBlock Text="经典兼容 · 软件背键" Style="{StaticResource MutedText}" Margin="0,7,0,0"/></StackPanel>
+                                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource ModeCard}"><Style.Triggers><DataTrigger Binding="{Binding IsPro1Selected}" Value="True"><Setter Property="Tag" Value="active"/><Setter Property="Background" Value="#E4F4ED"/><Setter Property="BorderBrush" Value="#126B55"/></DataTrigger></Style.Triggers></Style></Button.Style>
+                                <StackPanel><TextBlock Text="Pro1" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/><TextBlock Text="体感 · HD 震动" Style="{StaticResource MutedText}" HorizontalAlignment="Center" Margin="0,4,0,0"/></StackPanel>
                             </Button>
                             <Button Grid.Column="2" Command="{Binding SelectCompactModeCommand}" CommandParameter="Xbox" AutomationProperties.Name="Xbox 模式">
-                                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource ModeCard}"><Style.Triggers><DataTrigger Binding="{Binding IsXboxSelected}" Value="True"><Setter Property="Background" Value="#EAF2EC"/><Setter Property="BorderBrush" Value="#699980"/></DataTrigger></Style.Triggers></Style></Button.Style>
-                                <StackPanel><TextBlock Text="Xbox" FontSize="17" FontWeight="SemiBold"/><TextBlock Text="广泛兼容 · 普通震动" Style="{StaticResource MutedText}" Margin="0,7,0,0"/></StackPanel>
+                                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource ModeCard}"><Style.Triggers><DataTrigger Binding="{Binding IsXboxSelected}" Value="True"><Setter Property="Tag" Value="active"/><Setter Property="Background" Value="#E4F4ED"/><Setter Property="BorderBrush" Value="#126B55"/></DataTrigger></Style.Triggers></Style></Button.Style>
+                                <StackPanel><TextBlock Text="Xbox" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/><TextBlock Text="标准按键 · 双马达" Style="{StaticResource MutedText}" HorizontalAlignment="Center" Margin="0,4,0,0"/></StackPanel>
                             </Button>
                             <Button Grid.Column="3" Command="{Binding SelectCompactModeCommand}" CommandParameter="PS5" Margin="0,0,0,8" AutomationProperties.Name="PS5 模式">
-                                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource ModeCard}"><Style.Triggers><DataTrigger Binding="{Binding CompactPs5Selected}" Value="True"><Setter Property="Background" Value="#EAF2EC"/><Setter Property="BorderBrush" Value="#699980"/></DataTrigger></Style.Triggers></Style></Button.Style>
-                                <StackPanel><TextBlock Text="PS5" FontSize="17" FontWeight="SemiBold"/><TextBlock Text="{Binding Ps5ModeHint}" Style="{StaticResource MutedText}" Margin="0,7,0,0"/></StackPanel>
+                                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource ModeCard}"><Style.Triggers><DataTrigger Binding="{Binding CompactPs5Selected}" Value="True"><Setter Property="Tag" Value="active"/><Setter Property="Background" Value="#E4F4ED"/><Setter Property="BorderBrush" Value="#126B55"/></DataTrigger></Style.Triggers></Style></Button.Style>
+                                <StackPanel><TextBlock Text="PS5" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/><TextBlock Text="{Binding Ps5ModeHint}" Style="{StaticResource MutedText}" HorizontalAlignment="Center" Margin="0,4,0,0"/></StackPanel>
                             </Button>
                         </Grid>
-                        <Border Style="{StaticResource Card}" Padding="14" Margin="0,4,0,4" Visibility="{Binding IsBluetoothOutput, Converter={StaticResource BoolVisibility}}">
+                        <Border Style="{StaticResource Card}" Padding="14,9" Margin="0,2,0,4" Visibility="{Binding IsBluetoothOutput, Converter={StaticResource BoolVisibility}}">
                             <StackPanel>
                                 <DockPanel IsEnabled="{Binding CanOperate}">
                                     <TextBlock DockPanel.Dock="Left" Text="蓝牙发射器" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,8"/>
                                     <Button DockPanel.Dock="Right" Content="刷新" Command="{Binding RefreshWirelessRadiosCommand}"/>
-                                    <ComboBox ItemsSource="{Binding WirelessRadios}" SelectedItem="{Binding SelectedWirelessRadio}" DisplayMemberPath="Label" MinWidth="280" HorizontalAlignment="Stretch" ToolTip="当前连接的适配器均可选择，包括故障、已禁用和未支持的设备；仅接管选中的这一只"/>
+                                    <ComboBox ItemsSource="{Binding WirelessRadios}" SelectedItem="{Binding SelectedWirelessRadio}" DisplayMemberPath="Label" Margin="0,0,10,7" MinWidth="200" HorizontalAlignment="Stretch" ToolTip="当前连接的适配器均可选择，包括故障、已禁用和未支持的设备；仅接管选中的这一只"/>
                                 </DockPanel>
                                 <TextBlock Text="{Binding WirelessRadioSummary}" ToolTip="{Binding WirelessRadioDetails}" TextWrapping="Wrap" Style="{StaticResource MutedText}" Margin="0,0,0,6"/>
                                 <CheckBox Content="一代 Switch 模式"
                                           IsChecked="{Binding UseUpstreamSwitch}" IsEnabled="{Binding CanOperate}"
                                           Visibility="{Binding CanSelectUpstreamSwitch, Converter={StaticResource BoolVisibility}}"
                                           ToolTip="使用所选蓝牙适配器连接一代 Switch。" Margin="0,2,0,8"/>
-                                <CheckBox Content="实验选项：退页后确认"
+                                <CheckBox Content="兼容配对 · 退出配对页后确认"
                                           IsChecked="{Binding UseSwitchPairingCompatibility}"
                                           IsEnabled="{Binding CanOperate}"
-                                          Visibility="{Binding IsPro1Selected, Converter={StaticResource BoolVisibility}}"
+                                          Visibility="{Binding ShowPairingCompatibility, Converter={StaticResource BoolVisibility}}"
                                           ToolTip="默认关闭。Switch 普通配对在“更改握法／顺序”中完成连接。"
                                           Margin="0,2,0,8"/>
+                                <TextBlock Foreground="#87541C" Text="{Binding WirelessSetupAdvice}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,4" Visibility="{Binding HasWirelessSetupAdvice, Converter={StaticResource BoolVisibility}}"/>
                                 <Expander Header="外发设置、反馈与 NFC" Margin="0,0,0,0">
                                     <StackPanel>
                                 <WrapPanel Margin="0,7,0,0" IsEnabled="{Binding CanOperate}">
@@ -234,11 +350,14 @@
                                 </Expander>
                             </StackPanel>
                         </Border>
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource HomeMetrics}" Visibility="{Binding ShowDashboardTelemetry,Converter={StaticResource BoolVisibility}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="1.15*"/><ColumnDefinition/><ColumnDefinition Width=".9*"/></Grid.ColumnDefinitions>
+                            <Border Grid.Column="1" HorizontalAlignment="Left" Margin="-17,0,0,0" Width="1" Background="{StaticResource Line}"/>
+                            <Border Grid.Column="2" HorizontalAlignment="Left" Margin="-17,0,0,0" Width="1" Background="{StaticResource Line}"/>
                             <StackPanel><TextBlock Text="{Binding PrimaryInputLabel}" Style="{StaticResource MutedText}"/>
-                                <StackPanel Orientation="Horizontal" Margin="0,5,0,0"><TextBlock Text="{Binding CompactInputRate}" FontSize="26" FontWeight="SemiBold"/><TextBlock Text=" Hz" Foreground="{StaticResource Muted}" VerticalAlignment="Bottom" Margin="0,0,0,4"/></StackPanel>
-                                <TextBlock Text="{Binding BleStabilitySummary}" ToolTip="{Binding BleOptimizationSummary}" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,3,8,0"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,5,0,0"><TextBlock Text="{Binding CompactInputRate}" Foreground="#126B55" FontSize="26" FontWeight="SemiBold"/><TextBlock Text=" Hz" Foreground="{StaticResource Muted}" VerticalAlignment="Bottom" Margin="0,0,0,4"/></StackPanel>
+                                <TextBlock Text="{Binding BleStabilitySummary}" ToolTip="{Binding BleOptimizationSummary}" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,3,20,0"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" ToolTip="{Binding CompactBatteryHint}" Margin="0,0,12,0">
                                 <TextBlock Text="手柄电量" Style="{StaticResource MutedText}"/>
@@ -261,6 +380,7 @@
                                 <DockPanel Margin="0,6,0,0" ToolTip="仅显示实体耳机孔的插入状态，音频传输尚未启用"><TextBlock Text="耳机孔" Foreground="{StaticResource Muted}" Margin="0,0,12,0"/><TextBlock Text="{Binding CompactHeadset}" FontWeight="SemiBold"/></DockPanel>
                             </StackPanel>
                         </Grid>
+                        </Border>
                         <Border Visibility="{Binding HasVirtualOutputWarning, Converter={StaticResource BoolVisibility}}"
                                 Background="#FFF8EB" BorderBrush="#E7CE96" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,12">
                             <StackPanel>
@@ -290,17 +410,17 @@
                             </StackPanel>
                         </Border>
                         <Border x:Name="LowRateNotice" Visibility="{Binding HasLowRateWarning, Converter={StaticResource BoolVisibility}}"
-                                Background="#FFF9ED" BorderBrush="#E9D7AF" BorderThickness="1" CornerRadius="12" Padding="10" Margin="0,0,0,14">
+                                Background="#FFF9ED" BorderBrush="#E9D7AF" BorderThickness="1" CornerRadius="12" Padding="10" Margin="0,0,0,8">
                             <StackPanel>
                                 <TextBlock Text="{Binding LowRateTitle}" Foreground="#765C24" FontSize="13" FontWeight="SemiBold"/>
                                 <TextBlock x:Name="BleOptimizationSummaryText" Text="{Binding BleOptimizationSummary}" Visibility="{Binding ShowBleOptimizationSummary, Converter={StaticResource BoolVisibility}}"
                                            Foreground="#765C24" FontSize="12" Margin="0,4,0,0"/>
                                 <TextBlock Text="{Binding LowRateMeasuredSummary}" Foreground="#765C24" FontSize="12" Margin="0,4,0,0"/>
-                                <TextBlock Text="{Binding LowRateEnvironmentSummary}" Foreground="#806C43" FontSize="11" Margin="0,3,0,0"
-                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding EnvironmentHomeSummaryHint}"/>
                                 <TextBlock Text="{Binding LowRateSummary}" Foreground="#806C43" FontSize="12" Margin="0,5,0,0"/>
-                                <Expander Header="原因待定位 · 依据、建议与导出" FontSize="12" Foreground="#806C43" Margin="0,6,0,0">
+                                <Expander Header="查看依据与优化建议" FontSize="12" Foreground="#806C43" Margin="0,6,0,0">
                                     <StackPanel Margin="0,8,0,0">
+                                        <TextBlock Text="{Binding LowRateEnvironmentSummary}" Foreground="#806C43" FontSize="11" Margin="0,3,0,0"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding EnvironmentHomeSummaryHint}"/>
                                         <TextBlock Text="{Binding LowRateAdvice}" Foreground="#806C43" FontSize="12"/>
                                         <WrapPanel Margin="0,8,0,0">
                                             <Button Content="复制诊断" Click="CopyLowRateDiagnosis_Click" Padding="10,5" Margin="0,0,8,4" FontSize="12"/>
@@ -317,14 +437,14 @@
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
-                        <StackPanel Grid.Row="1" Margin="0,12,0,0">
+                        <StackPanel Grid.Row="1" Margin="0,8,0,0">
                         <WrapPanel>
                             <Button Content="{Binding UnifiedConnectText}" Command="{Binding ConnectPro2InputCommand}" Style="{StaticResource Primary}" IsEnabled="{Binding UnifiedCanConnect}" Visibility="{Binding ShowUnifiedConnect, Converter={StaticResource BoolVisibility}}" HorizontalAlignment="Left" MinWidth="150"/>
                             <Button Content="已退出配对页，确认连接" Command="{Binding ConfirmSwitchPairingCommand}" Style="{StaticResource Primary}" IsEnabled="{Binding CanConfirmSwitchPairing}" Visibility="{Binding SwitchPairingConfirmationPending, Converter={StaticResource BoolVisibility}}" HorizontalAlignment="Left"/>
-                            <Button Content="手动模式（不推荐）" Click="ManualConnect_Click" IsEnabled="{Binding CanUseLocalTools}" Visibility="{Binding PrimaryBleControlsVisible, Converter={StaticResource BoolVisibility}}"/>
-                            <Button Content="停止 / 暂停重连" Command="{Binding CompactStopCommand}" IsEnabled="{Binding UnifiedCanStop}"/>
-                            <Button Content="NFC 读卡…" Click="PhysicalInputs_Click" Visibility="{Binding IsLocalOutput, Converter={StaticResource BoolVisibility}}" ToolTip="Pro2 无线读取 NTAG215 / amiibo，保存原始文件；Pro1 蓝牙为试验支持"/>
-                            <Button x:Name="MultiControllerButton" Content="管理手柄…" Click="MultiController_Click" Visibility="{Binding IsLocalOutput, Converter={StaticResource BoolVisibility}}" ToolTip="四个槽位统一选择有线／无线、实体手柄和游戏输出模式"/>
+                            <Button Content="手动连接…" ToolTip="按广播地址手动选择 Pro2" Click="ManualConnect_Click" IsEnabled="{Binding CanUseLocalTools}" Visibility="{Binding ShowManualConnection, Converter={StaticResource BoolVisibility}}"/>
+                            <Button Content="{Binding StopActionLabel}" Command="{Binding CompactStopCommand}" IsEnabled="{Binding UnifiedCanStop}"/>
+                            <Button Content="NFC 读卡…" Click="PhysicalInputs_Click" Visibility="{Binding IsLocalOutput, Converter={StaticResource BoolVisibility}}" ToolTip="Pro2 无线读取 NTAG215 / amiibo，保存原始文件。Pro1 蓝牙为试验支持。"/>
+                            <Button x:Name="MultiControllerButton" Content="多手柄…" Click="MultiController_Click" Visibility="{Binding IsLocalOutput, Converter={StaticResource BoolVisibility}}" ToolTip="四个槽位统一选择有线／无线、实体手柄和游戏输出模式"/>
                             <Button x:Name="Win10OneClickButton" Content="一键优化到 133Hz · Win10" Click="OneClickWin10Optimize_Click" Style="{StaticResource Primary}"
                                     IsEnabled="{Binding CanOperate}" Visibility="{Binding ShowWin10OneClick, Converter={StaticResource BoolVisibility}}"
                                     ToolTip="{Binding Win10OneClickHint}"/>
@@ -334,7 +454,7 @@
                             <Button Content="取消操作" Command="{Binding CancelConnectionCommand}" Visibility="{Binding Busy, Converter={StaticResource BoolVisibility}}"/>
                         </WrapPanel>
                         <Border x:Name="Win10BleHomePanel" Visibility="{Binding ShowWin10BleHomePanel, Converter={StaticResource BoolVisibility}}"
-                                Background="White" BorderBrush="#DFE7E2" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,4,4,0">
+                                Background="White" BorderBrush="#DCE7E2" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,4,4,0">
                             <StackPanel IsEnabled="{Binding CanOperate}">
                                 <TextBlock Text="Win10 蓝牙优化" FontWeight="SemiBold" Margin="0,0,0,5"/>
                                 <TextBlock Text="{Binding Win10BleHomeHint}" Style="{StaticResource MutedText}" Margin="0,0,0,8"/>
@@ -350,44 +470,252 @@
                             </StackPanel>
                         </Border>
                         </StackPanel>
-                        <TextBlock Grid.Row="2" Text="{Binding Status}" Style="{StaticResource MutedText}" Margin="0,5,0,8"/>
+                        <TextBlock Grid.Row="2" Text="{Binding Status}" ToolTip="{Binding Status}" TextTrimming="CharacterEllipsis" MaxHeight="38" Style="{StaticResource MutedText}" Margin="0,2,0,2"/>
                 </Grid>
             </TabItem>
-            <TabItem Header="震动" AutomationProperties.Name="震动">
+            <TabItem Tag="M1,9 V13 M6,5 V17 M11,0 V22 M16,5 V17 M21,9 V13" Header="震动" AutomationProperties.Name="震动">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="0,0,4,0">
-                        <Border Style="{StaticResource Card}">
+                        <local:PresetStrip DataContext="{Binding RumblePicker}"/>
+                        <Border Style="{StaticResource Card}" Padding="18,12">
                             <StackPanel>
-                                <DockPanel><TextBlock Text="{Binding RumblePercentText}" DockPanel.Dock="Right" FontWeight="SemiBold"/><TextBlock Text="震动强度" FontSize="23" FontWeight="SemiBold"/></DockPanel>
-                                <Slider Minimum="0" Maximum="300" TickFrequency="10" IsSnapToTickEnabled="True"
-                                        Value="{Binding RumblePercent}" Margin="0,18,0,10" AutomationProperties.Name="震动强度"/>
-                                <TextBlock Text="当前反馈" Style="{StaticResource MutedText}" Margin="0,16,0,0"/>
-                                <TextBlock Text="{Binding CompactHapticSource}" FontSize="15" Margin="0,7,0,0"/>
+                                <DockPanel>
+                                    <TextBlock Text="{Binding RumblePercentText}" DockPanel.Dock="Right" Foreground="{StaticResource Accent}" FontSize="32" FontWeight="SemiBold"/>
+                                    <TextBlock Text="总震动强度" FontSize="20" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                </DockPanel>
+                                <DockPanel Margin="0,8,0,0">
+                                    <Button Content="−" DockPanel.Dock="Left" Command="Slider.DecreaseSmall" CommandTarget="{Binding ElementName=MainGain}" Padding="0" VerticalAlignment="Center" Width="26" Height="26" Margin="0" AutomationProperties.Name="总强度减少 1%"/>
+                                    <Button Content="＋" DockPanel.Dock="Right" Command="Slider.IncreaseSmall" CommandTarget="{Binding ElementName=MainGain}" Padding="0" VerticalAlignment="Center" Width="26" Height="26" Margin="0" AutomationProperties.Name="总强度增加 1%"/>
+                                    <Slider x:Name="MainGain" Minimum="0" Maximum="300" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True"
+                                            Value="{Binding RumblePercent,Mode=TwoWay}" Margin="8,0" VerticalAlignment="Center" AutomationProperties.Name="总强度"/>
+                                </DockPanel>
+                                <Grid Margin="35,0,35,5">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="0%" Style="{StaticResource MutedText}"/>
+                                    <TextBlock Grid.Column="1" Text="100%" Style="{StaticResource MutedText}" Margin="-10,0,0,0"/>
+                                    <TextBlock Grid.Column="2" Text="200%" Style="{StaticResource MutedText}" Margin="-17,0,0,0"/>
+                                    <TextBlock Grid.Column="2" Text="300%" Style="{StaticResource MutedText}" HorizontalAlignment="Right"/>
+                                </Grid>
+                                <UniformGrid Columns="4">
+                                    <UniformGrid.Style><Style TargetType="UniformGrid"><Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsExpanded,ElementName=HdDetails}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                    </Style.Triggers></Style></UniformGrid.Style>
+                                    <Button Command="{Binding SetRumbleLevelCommand}" CommandParameter="0" Content="关闭  ·  0%" Padding="6,11" Margin="0,0,8,0">
+                                        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Style.Triggers>
+                                            <DataTrigger Binding="{Binding RumblePercentText}" Value="0%"><Setter Property="Background" Value="{StaticResource Tint}"/><Setter Property="BorderBrush" Value="{StaticResource Accent}"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+                                        </Style.Triggers></Style></Button.Style>
+                                    </Button>
+                                    <Button Command="{Binding SetRumbleLevelCommand}" CommandParameter="50" Content="轻柔  ·  50%" Padding="6,11" Margin="0,0,8,0">
+                                        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Style.Triggers>
+                                            <DataTrigger Binding="{Binding RumblePercentText}" Value="50%"><Setter Property="Background" Value="{StaticResource Tint}"/><Setter Property="BorderBrush" Value="{StaticResource Accent}"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+                                        </Style.Triggers></Style></Button.Style>
+                                    </Button>
+                                    <Button Command="{Binding SetRumbleLevelCommand}" CommandParameter="100" Content="标准  ·  100%" Padding="6,11" Margin="0,0,8,0">
+                                        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Style.Triggers>
+                                            <DataTrigger Binding="{Binding RumblePercentText}" Value="100%"><Setter Property="Background" Value="{StaticResource Tint}"/><Setter Property="BorderBrush" Value="{StaticResource Accent}"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+                                        </Style.Triggers></Style></Button.Style>
+                                    </Button>
+                                    <Button Command="{Binding SetRumbleLevelCommand}" CommandParameter="150" Content="增强  ·  150%" Padding="6,11" Margin="0,0,0,0">
+                                        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Style.Triggers>
+                                            <DataTrigger Binding="{Binding RumblePercentText}" Value="150%"><Setter Property="Background" Value="{StaticResource Tint}"/><Setter Property="BorderBrush" Value="{StaticResource Accent}"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+                                        </Style.Triggers></Style></Button.Style>
+                                    </Button>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Padding="18,8" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="190"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <Grid Grid.Column="1" Width="176" Height="128">
+                                    <Rectangle>
+                                        <Rectangle.Fill><ImageBrush ImageSource="{Binding Pro2Artwork}" Viewbox="0,0.14,1,0.72" Stretch="Uniform"/></Rectangle.Fill>
+                                    </Rectangle>
+                                    <Canvas IsHitTestVisible="False">
+                                        <Path Data="M0,88 H30 M146,88 H176" Stroke="#26A47A" StrokeThickness="2"/>
+                                        <Ellipse Canvas.Left="20" Canvas.Top="78" Width="20" Height="20" Stroke="#A9F9D6" Fill="#B008745A" StrokeThickness="1.5"/>
+                                        <Ellipse Canvas.Left="136" Canvas.Top="78" Width="20" Height="20" Stroke="#A9F9D6" Fill="#B008745A" StrokeThickness="1.5"/>
+                                        <Ellipse Canvas.Left="27" Canvas.Top="85" Width="6" Height="6" Fill="White"/>
+                                        <Ellipse Canvas.Left="143" Canvas.Top="85" Width="6" Height="6" Fill="White"/>
+                                    </Canvas>
+                                </Grid>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <DockPanel>
+                                        <TextBlock Text="{Binding LeftStrength,StringFormat={}{0}%}" FontWeight="SemiBold" DockPanel.Dock="Right" Foreground="{StaticResource Accent}" FontSize="21"/>
+                                        <TextBlock Text="左握把" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,8,0,5">
+                                        <Button Content="−" DockPanel.Dock="Left" Command="Slider.DecreaseSmall" CommandTarget="{Binding ElementName=LeftGain}" Padding="0" VerticalAlignment="Center" Width="26" Height="26" Margin="0" AutomationProperties.Name="左握把减少 1%"/>
+                                        <Button Content="＋" DockPanel.Dock="Right" Command="Slider.IncreaseSmall" CommandTarget="{Binding ElementName=LeftGain}" Padding="0" VerticalAlignment="Center" Width="26" Height="26" Margin="0" AutomationProperties.Name="左握把增加 1%"/>
+                                        <Slider x:Name="LeftGain" Minimum="0" Maximum="300" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True"
+                                                Value="{Binding LeftStrength,Mode=TwoWay}" Margin="8,0" VerticalAlignment="Center" AutomationProperties.Name="左握把"/>
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding LeftEffective}" Style="{StaticResource MutedText}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="16,0,0,0">
+                                    <DockPanel>
+                                        <TextBlock Text="{Binding RightStrength,StringFormat={}{0}%}" FontWeight="SemiBold" DockPanel.Dock="Right" Foreground="{StaticResource Accent}" FontSize="21"/>
+                                        <TextBlock Text="右握把" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,8,0,5">
+                                        <Button Content="−" DockPanel.Dock="Left" Command="Slider.DecreaseSmall" CommandTarget="{Binding ElementName=RightGain}" Padding="0" VerticalAlignment="Center" Width="26" Height="26" Margin="0" AutomationProperties.Name="右握把减少 1%"/>
+                                        <Button Content="＋" DockPanel.Dock="Right" Command="Slider.IncreaseSmall" CommandTarget="{Binding ElementName=RightGain}" Padding="0" VerticalAlignment="Center" Width="26" Height="26" Margin="0" AutomationProperties.Name="右握把增加 1%"/>
+                                        <Slider x:Name="RightGain" Minimum="0" Maximum="300" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True"
+                                                Value="{Binding RightStrength,Mode=TwoWay}" Margin="8,0" VerticalAlignment="Center" AutomationProperties.Name="右握把"/>
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding RightEffective}" Style="{StaticResource MutedText}"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <DockPanel Margin="4,0,4,12">
+                            <Button DockPanel.Dock="Right" Content="左右复位" Command="{Binding ResetHandsCommand}" Padding="10,5" Margin="0"/>
+                            <Button Content="重置调校" DockPanel.Dock="Right" Command="{Binding ResetHdTuningCommand}" Padding="10,5" Margin="0,0,6,0" Visibility="{Binding IsExpanded,ElementName=HdDetails,Converter={StaticResource BoolVisibility}}"/>
+                            <TextBlock VerticalAlignment="Center" Text="握把强度 × 总强度，最高 300%。点 ± 微调 1%，自动保存。">
+                                <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                                    <Style.Triggers><DataTrigger Binding="{Binding IsExpanded, ElementName=HdDetails}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                </Style></TextBlock.Style>
+                            </TextBlock>
+                            <DockPanel Visibility="{Binding IsExpanded,ElementName=HdDetails,Converter={StaticResource BoolVisibility}}">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding TuningStatus}" Margin="8,0" VerticalAlignment="Center" Foreground="#80511C" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                <TextBlock VerticalAlignment="Center" Foreground="{StaticResource Accent}" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap">
+                                    <TextBlock.Style><Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="{Binding HdTrialStatus}"/>
+                                        <Style.Triggers><DataTrigger Binding="{Binding HdTrialStatus}" Value=""><Setter Property="Text" Value="左右独立调节 · 选择手柄后可试震"/></DataTrigger></Style.Triggers>
+                                    </Style></TextBlock.Style>
+                                </TextBlock>
+                            </DockPanel>
+                        </DockPanel>
+                        <Border Style="{StaticResource Card}" Padding="15,9" Margin="0,0,0,6">
+                            <Expander x:Name="HdDetails" Collapsed="CloseHdTrial" IsVisibleChanged="HdTrialVisibilityChanged" HorizontalContentAlignment="Stretch">
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock FontWeight="SemiBold" Text="HD 震动调校" VerticalAlignment="Center"/>
+                                        <Border CornerRadius="5" Padding="7,2" Background="{StaticResource Tint}" Margin="10,0,0,0">
+                                            <TextBlock Foreground="{StaticResource Accent}" FontSize="12">
+                                                <TextBlock.Style><Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="默认"/>
+                                                    <Style.Triggers><DataTrigger Binding="{Binding HasHdTuning}" Value="True"><Setter Property="Text" Value="已调节"/></DataTrigger></Style.Triggers>
+                                                </Style></TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                    </StackPanel>
+                                </Expander.Header>
+                                <StackPanel Margin="3,4,3,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="51"/><ColumnDefinition/><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="51"/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="26"/><RowDefinition Height="26"/><RowDefinition Height="26"/><RowDefinition Height="26"/></Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Grid.Column="2" Text="低频力度" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="调整每侧较低的震动分量"/>
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding LeftLow,StringFormat={}{0}%}" VerticalAlignment="Center" HorizontalAlignment="Left" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                                        <Slider x:Name="HdLeftLow" Grid.Row="0" Grid.Column="1" Maximum="200" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                Value="{Binding LeftLow,Mode=TwoWay}" AutomationProperties.Name="左握把低频力度" ToolTip="调整每侧较低的震动分量"/>
+                                        <TextBlock Grid.Row="0" Grid.Column="4" Text="{Binding RightLow,StringFormat={}{0}%}" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                                        <Slider x:Name="HdRightLow" Grid.Row="0" Grid.Column="3" Maximum="200" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                Value="{Binding RightLow,Mode=TwoWay}" AutomationProperties.Name="右握把低频力度" ToolTip="调整每侧较低的震动分量"/>
+                                        <TextBlock Grid.Row="1" Grid.Column="2" Text="高频力度" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="调节每侧较高的震动分量"/>
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{Binding LeftHigh,StringFormat={}{0}%}" VerticalAlignment="Center" HorizontalAlignment="Left" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                                        <Slider x:Name="HdLeftHigh" Grid.Row="1" Grid.Column="1" Maximum="200" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                Value="{Binding LeftHigh,Mode=TwoWay}" AutomationProperties.Name="左握把高频力度" ToolTip="调节每侧较高的震动分量"/>
+                                        <TextBlock Grid.Row="1" Grid.Column="4" Text="{Binding RightHigh,StringFormat={}{0}%}" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                                        <Slider x:Name="HdRightHigh" Grid.Row="1" Grid.Column="3" Maximum="200" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                Value="{Binding RightHigh,Mode=TwoWay}" AutomationProperties.Name="右握把高频力度" ToolTip="调节每侧较高的震动分量"/>
+                                        <TextBlock Grid.Row="2" Grid.Column="2" Text="弱震补偿" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="提升细微震动，静音保持静音"/>
+                                        <TextBlock Grid.Row="2" Grid.Column="0" Text="{Binding LeftBoost,StringFormat={}{0}%}" VerticalAlignment="Center" HorizontalAlignment="Left" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                                        <Slider x:Name="HdLeftBoost" Grid.Row="2" Grid.Column="1" Maximum="100" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                Value="{Binding LeftBoost,Mode=TwoWay}" AutomationProperties.Name="左握把弱震补偿" ToolTip="提升细微震动，静音保持静音"/>
+                                        <TextBlock Grid.Row="2" Grid.Column="4" Text="{Binding RightBoost,StringFormat={}{0}%}" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                                        <Slider x:Name="HdRightBoost" Grid.Row="2" Grid.Column="3" Maximum="100" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                Value="{Binding RightBoost,Mode=TwoWay}" AutomationProperties.Name="右握把弱震补偿" ToolTip="提升细微震动，静音保持静音"/>
+                                        <TextBlock Grid.Row="3" Grid.Column="2" Text="强震柔化" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="平滑压低较强的震动峰值"/>
+                                        <TextBlock Grid.Row="3" Grid.Column="0" Text="{Binding LeftSoften,StringFormat={}{0}%}" VerticalAlignment="Center" HorizontalAlignment="Left" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                                        <Slider x:Name="HdLeftSoften" Grid.Row="3" Grid.Column="1" Maximum="100" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                Value="{Binding LeftSoften,Mode=TwoWay}" AutomationProperties.Name="左握把强震柔化" ToolTip="平滑压低较强的震动峰值"/>
+                                        <TextBlock Grid.Row="3" Grid.Column="4" Text="{Binding RightSoften,StringFormat={}{0}%}" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                                        <Slider x:Name="HdRightSoften" Grid.Row="3" Grid.Column="3" Maximum="100" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                Value="{Binding RightSoften,Mode=TwoWay}" AutomationProperties.Name="右握把强震柔化" ToolTip="平滑压低较强的震动峰值"/>
+                                    </Grid>
+                                    <Grid Margin="0,8,0,0">
+                                        <Grid.Resources>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Setter Property="Margin" Value="2,0"/><Setter Property="Padding" Value="3,6"/>
+                                                <Setter Property="FontSize" Value="13"/><Setter Property="Command" Value="{Binding PlayHdTrialCommand}"/>
+                                            </Style>
+                                        </Grid.Resources>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="104"/><ColumnDefinition/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="HdTrialSlot" SelectedIndex="{Binding TrialSlot,Mode=TwoWay}" Padding="8,4" Margin="0,0,6,0" AutomationProperties.Name="试震手柄">
+                                            <ComboBoxItem Content="手柄 1"/><ComboBoxItem Content="手柄 2"/><ComboBoxItem Content="手柄 3"/><ComboBoxItem Content="手柄 4"/>
+                                        </ComboBox>
+                                        <UniformGrid Grid.Column="1" Columns="5">
+                                            <Button Content="左低频" CommandParameter="LeftLow" ToolTip="左侧渐强 · 160 Hz"/>
+                                            <Button Content="左高频" CommandParameter="LeftHigh" ToolTip="左侧渐强 · 320 Hz"/>
+                                            <Button Content="双侧扫频" CommandParameter="Sweep" Background="{StaticResource Tint}" ToolTip="双侧从 80 到 480 Hz · 1.8 秒"/>
+                                            <Button Content="右低频" CommandParameter="RightLow" ToolTip="右侧渐强 · 160 Hz"/>
+                                            <Button Content="右高频" CommandParameter="RightHigh" ToolTip="右侧渐强 · 320 Hz"/>
+                                        </UniformGrid>
+                                        <Button Grid.Column="2" Content="停止" Command="{Binding StopHdTrialCommand}" IsEnabled="{Binding TrialRunning}"/>
+                                    </Grid>
+
+                                </StackPanel>
+                            </Expander>
+                        </Border>
+                        <Border Padding="16,12" Margin="0">
+                            <Border.Style><Style TargetType="Border" BasedOn="{StaticResource Card}"><Style.Triggers>
+                                <DataTrigger Binding="{Binding IsExpanded,ElementName=HdDetails}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                            </Style.Triggers></Style></Border.Style>
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding TuningStatus}" Foreground="#80511C" FontSize="12"/>
+                                    <TextBlock Text="游戏反馈" Style="{StaticResource MutedText}"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding CompactHapticSource}" FontSize="18" FontWeight="SemiBold" Margin="0,7,0,6"/>
+                                <TextBlock Text="{Binding FeedbackCountText}" Style="{StaticResource MutedText}" ToolTip="统计已进入发送队列的反馈包，包含停止指令。"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem Header="背键 / C 键" AutomationProperties.Name="背键与 C 键设置">
+            <TabItem Tag="M1,6 H21 L16,1 M21,16 H1 L6,21" Header="键位映射" AutomationProperties.Name="键位映射，包含背键和 C 键">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <StackPanel Margin="0,0,0,16">
-                        <DockPanel>
+                    <StackPanel Margin="0,0,0,10">
+                        <local:PresetStrip DataContext="{Binding MappingPicker}"/>
+                        <DockPanel LastChildFill="True">
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                <Button Content="停止动作" Command="{Binding CancelRearButtonsCommand}" Margin="12,0,0,0" ToolTip="停止背键与 C 键动作；松开后重新按下可再次使用"/>
-                                <Button Content="重置" Command="{Binding ResetRearButtonsCommand}" Margin="12,0,8,0"/>
-                                <Button Content="保存并应用" Style="{StaticResource Primary}" Command="{Binding ApplyRearButtonsCommand}" IsEnabled="{Binding CanOperate}" Margin="0" ToolTip="只保存当前配置；修改正在使用的映射会取消当前背键动作"/>
+                                <Button Content="停止动作" Visibility="{Binding EditingExtra,Converter={StaticResource BoolVisibility}}" Command="{Binding CancelRearButtonsCommand}" Margin="0,0,6,0" Padding="10,8"/>
+                                <Button Content="重置背键 / C" Visibility="{Binding EditingExtra,Converter={StaticResource BoolVisibility}}" Command="{Binding ResetRearButtonsCommand}" Margin="0,0,6,0" Padding="10,8"/>
+                                <Button Content="撤销" Command="{Binding DiscardLayoutCommand}" IsEnabled="{Binding HasLayoutDraft}" Margin="0,0,6,0" Padding="12,8" ToolTip="撤销当前预设中所有未保存的按键修改"/>
+                                <Button Content="保存并应用" Style="{StaticResource Primary}" Command="{Binding ApplyRearButtonsCommand}" IsEnabled="{Binding CanOperate}" Margin="0" Padding="14,8" ToolTip="同时保存当前模式的常规按键、背键和 C 键"/>
                             </StackPanel>
-                            <ComboBox ItemsSource="{Binding RearModes}" SelectedItem="{Binding RearEditingMode}"
-                                      DockPanel.Dock="Right" Width="130" Margin="12,0,0,0" AutomationProperties.Name="背键配置模式" ToolTip="选择要编辑的配置；不会切换正在使用的手柄模式"/>
-                            <TextBlock Text="背键 / C 键" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel.Resources>
+                                    <Style TargetType="RadioButton">
+                                        <Setter Property="Cursor" Value="Hand"/>
+                                        <Setter Property="Margin" Value="0,0,6,0"/>
+                                        <Setter Property="Template"><Setter.Value>
+                                            <ControlTemplate TargetType="RadioButton">
+                                                <Border x:Name="Surface" CornerRadius="9" Padding="15,8" BorderThickness="1" Background="White" BorderBrush="{StaticResource Line}">
+                                                    <ContentPresenter VerticalAlignment="Center"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+                                                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource Tint}"/><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource Accent}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value></Setter>
+                                    </Style>
+                                </StackPanel.Resources>
+                                <RadioButton Content="常规按键" GroupName="Keys" IsChecked="{Binding EditingRegular,Mode=TwoWay}"/>
+                                <RadioButton Content="背键 / C 键" GroupName="Keys" IsChecked="{Binding EditingExtra,Mode=TwoWay}"/>
+                            </StackPanel>
                         </DockPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                            <TextBlock Text="{Binding RearDraftStatus}" Style="{StaticResource MutedText}" Margin="0,0,16,0"/>
-                            <TextBlock Text="{Binding RearSettingsStatus}" Foreground="#183D31"/>
-                        </StackPanel>
+                        <DockPanel Margin="2,6,0,0">
+                            <TextBlock Text="{Binding LayoutDraftLabel}" Style="{StaticResource MutedText}" Margin="0,0,16,0"/>
+                            <TextBlock Text="{Binding RearSettingsStatus}" FontSize="12" Foreground="#80511C" AutomationProperties.LiveSetting="Polite"/>
+                        </DockPanel>
                     </StackPanel>
-                    <Grid Grid.Row="1">
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Visibility="{Binding EditingRegular,Converter={StaticResource BoolVisibility}}">
+                        <local:FaceMappingView/>
+                    </ScrollViewer>
+                    <Grid Grid.Row="1" Visibility="{Binding EditingExtra,Converter={StaticResource BoolVisibility}}">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                         <ScrollViewer x:Name="RearSelectorsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
@@ -396,7 +724,7 @@
                                 <ItemsControl.ItemTemplate><DataTemplate>
                                     <Button Command="{Binding DataContext.SelectRearButtonCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Padding="14,18" Margin="0,0,0,10">
                                         <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                            <Style.Triggers><DataTrigger Binding="{Binding IsSelected}" Value="True"><Setter Property="Background" Value="#EAF2EC"/><Setter Property="BorderBrush" Value="#699980"/></DataTrigger></Style.Triggers>
+                                            <Style.Triggers><DataTrigger Binding="{Binding IsSelected}" Value="True"><Setter Property="Tag" Value="active"/><Setter Property="Background" Value="#E4F4ED"/><Setter Property="BorderBrush" Value="#126B55"/></DataTrigger></Style.Triggers>
                                         </Style></Button.Style>
                                     <StackPanel>
                                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
@@ -405,7 +733,7 @@
                                     </StackPanel></Button>
                                 </DataTemplate></ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock Text="无需连接即可配置" Style="{StaticResource MutedText}" Margin="4,6,0,0"/>
+                            <TextBlock Text="{Binding ExtraModeHint}" Style="{StaticResource MutedText}" Margin="4,6,0,0"/>
                         </StackPanel>
                         </ScrollViewer>
                         <ScrollViewer x:Name="RearEditorScroll" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -414,59 +742,34 @@
                     </Grid>
                 </Grid>
             </TabItem>
-            <TabItem Header="键位映射" AutomationProperties.Name="键位映射">
-                <local:FaceMappingView/>
-            </TabItem>
-            <TabItem Header="设置" AutomationProperties.Name="设置">
+            <TabItem Tag="M1,4 H5 M11,4 H23 M5,4 A3,3 0 1 1 11,4 A3,3 0 1 1 5,4 M1,16 H13 M19,16 H23 M13,16 A3,3 0 1 1 19,16 A3,3 0 1 1 13,16" Header="设置" AutomationProperties.Name="设置">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="0,0,4,0">
-                        <Border Style="{StaticResource SettingsCard}">
-                            <DockPanel>
-                                <Button x:Name="GameGlyphsButton" Content="管理游戏图标…" Click="GameGlyphs_Click" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0"/>
-                                <StackPanel>
-                                    <TextBlock Text="游戏按键图标" FontWeight="SemiBold" FontSize="17" Margin="0,0,0,6"/>
-                                    <TextBlock Text="已适配《影之刃零》：保持 PS5 模式，按实际位置显示 Pro2 键名。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
-                        <Border Style="{StaticResource SettingsCard}">
-                            <StackPanel>
-                                <DockPanel LastChildFill="True">
-                                <WrapPanel DockPanel.Dock="Right" IsEnabled="{Binding CanManageRuntime}">
-                                    <Button x:Name="SelectUsbipPathButton" Content="选择 usbip.exe…" Click="SelectUsbipPath_Click"/>
-                                    <Button x:Name="ResetUsbipPathButton" Content="自动查找" Command="{Binding ResetUsbipPathCommand}"/>
-                                    <Button Content="安装 / 修复驱动" Command="{Binding InstallUsbipCommand}"/>
-                                </WrapPanel>
-                                <TextBlock Text="USBIP" FontWeight="SemiBold" FontSize="17" VerticalAlignment="Center" Margin="0,0,12,8"/>
-                                </DockPanel>
-                                <TextBlock Text="{Binding UsbipLocationText}" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
-                                <TextBlock Text="{Binding RuntimeReadinessText}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
                         <Border Style="{StaticResource SettingsCard}">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,6">
                                     <Button x:Name="SettingsEnvironmentInfoButton" Content="系统与蓝牙信息…" Click="EnvironmentInfo_Click" DockPanel.Dock="Right" Padding="12,6" Margin="0"/>
-                                    <TextBlock Text="设置" FontSize="17" FontWeight="SemiBold"/>
+                                    <TextBlock Text="启动与连接" FontSize="17" FontWeight="SemiBold"/>
                                 </DockPanel>
                                 <WrapPanel>
                                     <CheckBox Content="登录 Windows 时启动到托盘" IsChecked="{Binding LaunchAtLoginEnabled}" Margin="0,4,28,8"/>
                                     <CheckBox Content="启动后自动进入上次使用的模式" IsChecked="{Binding AutoReconnectOnStartupEnabled}" Margin="0,4,0,8"/>
                                 </WrapPanel>
                                 <WrapPanel>
-                                    <CheckBox Content="每10分钟更新电量" IsChecked="{Binding RuntimeBatteryRefreshEnabled}"
+                                    <CheckBox Content="每 10 分钟更新电量" IsChecked="{Binding RuntimeBatteryRefreshEnabled}"
                                               Margin="0,0,28,0" ToolTip="输入稳定时读取原生档位；异常时自动暂停更新，保留上次读取值。"/>
                                     <CheckBox x:Name="AutoOptimizeBleCheckBox" Content="连接时优先 133Hz" IsChecked="{Binding AutoOptimizeBle}" IsEnabled="{Binding CanChangeBleOptimizationSettings}"
                                               Margin="0"
                                               ToolTip="Win11 在当前连接内自动尝试有限预设，跨适配器型号和驱动版本开放；Win10 全局参数必须单独确认和管理员授权，不会静默轮换。"/>
-                                    <StackPanel Orientation="Horizontal" Margin="28,0,0,0">
-                                        <CheckBox Content="Pro2 无线闲置休眠" IsChecked="{Binding AutoSleepEnabled}" VerticalAlignment="Center" Margin="0,0,8,0"
-                                                  ToolTip="无操作达到设定时间后让手柄关灯休眠，虚拟手柄保持在线；按手柄任意键自动重连。首次启用会把本机写入手柄的配对记录；若该手柄也在 Switch 2 主机上使用，回到主机时可能需要重新配对。"/>
-                                        <ComboBox ItemsSource="{Binding AutoSleepMinuteOptions}" SelectedItem="{Binding AutoSleepMinutes}" IsEnabled="{Binding AutoSleepEnabled}"
-                                                  Width="58" VerticalAlignment="Center" Margin="0"/>
-                                        <TextBlock Text="分钟 · 按任意键唤醒" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                                    </StackPanel>
                                 </WrapPanel>
+                                <WrapPanel Margin="0,10,0,0">
+                                    <TextBlock Text="主机模式 · 闲置" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <ComboBox x:Name="HostModeMinutes" ItemsSource="{Binding AutoSleepMinuteOptions}" SelectedItem="{Binding AutoSleepMinutes, Mode=TwoWay}"
+                                              Width="68" VerticalAlignment="Center" Margin="0" Padding="10,4,0,4"
+                                              AutomationProperties.Name="主机模式闲置分钟数"/>
+                                    <TextBlock Text="分钟自动离线，按键唤醒并重连" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                </WrapPanel>
+                                <TextBlock Text="{x:Static local:MainViewModel.HostModeDetails}" Style="{StaticResource MutedText}" Margin="0,6,0,0"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource SettingsCard}">
@@ -474,7 +777,7 @@
                             <DockPanel Margin="0,0,0,8">
                                 <Button x:Name="RestartBluetoothAdapterButton" Content="重启蓝牙适配器…" Click="RestartBluetooth_Click" DockPanel.Dock="Right"
                                         IsEnabled="{Binding CanOperate}" ToolTip="需要管理员授权；所选适配器的蓝牙连接会暂时断开，不改驱动或配对。"/>
-                                <TextBlock Text="校准与连接" FontWeight="SemiBold" FontSize="17" VerticalAlignment="Center"/>
+                                <TextBlock Text="校准与维护" FontWeight="SemiBold" FontSize="17" VerticalAlignment="Center"/>
                             </DockPanel>
                             <Expander x:Name="CalibrationExpander" Header="手柄校准" IsEnabled="{Binding CanOperate}" IsExpanded="False">
                             <StackPanel Margin="0,10,0,0">
@@ -496,6 +799,29 @@
                             </Expander>
                             </StackPanel>
                         </Border>
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel>
+                                <DockPanel LastChildFill="True">
+                                <WrapPanel DockPanel.Dock="Right" IsEnabled="{Binding CanManageRuntime}">
+                                    <Button x:Name="SelectUsbipPathButton" Content="选择 usbip.exe…" Click="SelectUsbipPath_Click"/>
+                                    <Button x:Name="ResetUsbipPathButton" Content="自动查找" Command="{Binding ResetUsbipPathCommand}"/>
+                                    <Button Content="安装 / 修复驱动" Command="{Binding InstallUsbipCommand}"/>
+                                </WrapPanel>
+                                <TextBlock Text="虚拟手柄 · USBIP" FontWeight="SemiBold" FontSize="17" VerticalAlignment="Center" Margin="0,0,12,8"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding UsbipLocationText}" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding RuntimeReadinessText}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCard}">
+                            <DockPanel>
+                                <Button x:Name="GameGlyphsButton" Content="管理游戏图标…" Click="GameGlyphs_Click" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                                <StackPanel>
+                                    <TextBlock Text="游戏按键图标" FontWeight="SemiBold" FontSize="17" Margin="0,0,0,6"/>
+                                    <TextBlock Text="《影之刃零》支持在 PS5 模式按实际位置显示 Pro2 键名。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
                         <Expander Header="高级设置与诊断" IsExpanded="{Binding ShowDiagnostics}" Padding="0,4">
                             <StackPanel>
                                 <Border Style="{StaticResource Card}" Margin="0,12,0,12">
@@ -503,7 +829,7 @@
                                         <TextBlock Text="连接信息" FontWeight="SemiBold" FontSize="17" Margin="0,0,0,14"/>
                                         <TextBlock Text="{Binding CompatibilityTitle}" FontWeight="SemiBold"/>
                                         <TextBlock Text="{Binding CompatibilityGuidance}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,12"/>
-                                        <TextBlock Text="最小化后仍在托盘运行；窗口刷新不会影响手柄输入。" Style="{StaticResource MutedText}" Margin="0,0,0,12"/>
+                                        <TextBlock Text="最小化保留在任务栏，关闭窗口收至托盘。右键托盘图标可退出助手。" Style="{StaticResource MutedText}" Margin="0,0,0,12"/>
                                         <TextBlock Text="{Binding CompactActualMode}"/>
                                         <TextBlock Text="{Binding InputStatus}" Style="{StaticResource MutedText}" Margin="0,8,0,8"/>
                                         <WrapPanel>
@@ -514,7 +840,7 @@
                                         <TextBlock Text="摇杆处理" Margin="0,18,0,0"/>
                                         <ComboBox ItemsSource="{Binding StickProcessingChoices}" SelectedItem="{Binding SelectedStickProcessing}" IsEnabled="{Binding CanOperate}"/>
                                         <TextBlock Text="PS5 陀螺仪倍率"/>
-                                        <Slider Minimum="0.1" Maximum="3" Value="{Binding Ps5GyroScale}" Margin="0,12,0,8"/>
+                                        <Slider Minimum="0.1" Maximum="3" SmallChange="0.05" LargeChange="0.1" Value="{Binding Ps5GyroScale}" Margin="0,12,0,8"/>
                                         <TextBlock Text="{Binding Ps5GyroScaleText}" Style="{StaticResource MutedText}"/>
                                         <WrapPanel IsEnabled="{Binding CanOperate}">
                                             <Button Content="导出诊断包" Command="{Binding ExportDiagnosticsLogCommand}"/>
@@ -542,7 +868,7 @@
                 </ScrollViewer>
             </TabItem>
         </TabControl>
-        <DockPanel Grid.Row="2" Margin="0,18,0,0">
+        <DockPanel Grid.Row="2" Margin="0,8,0,0">
             <Button x:Name="FooterEnvironmentInfoButton" DockPanel.Dock="Right" Click="EnvironmentInfo_Click" Padding="5,2" Margin="0"
                     Background="Transparent" BorderBrush="Transparent" FontSize="12" Foreground="{StaticResource Muted}"
                     ToolTip="点击查看系统版本、蓝牙适配器、驱动和当前输入状态">

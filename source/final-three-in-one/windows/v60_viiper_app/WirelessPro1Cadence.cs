@@ -10,7 +10,7 @@ public sealed class WirelessPro1Cadence(double targetHz,long frequency)
     private readonly Queue<GamepadState> transitions=new();
     private long nextDue,lastSelectedTicks;
     private GamepadButtons? buttons;
-    private bool leftTrigger,rightTrigger;
+    private bool leftTrigger,rightTrigger,touchActive;
     private double activeHz;
     public long Skipped {get;private set;}
     public long StaleTransitions {get;private set;}
@@ -23,8 +23,11 @@ public sealed class WirelessPro1Cadence(double targetHz,long frequency)
         while(transitions.TryPeek(out var old)&&
             (old.SourceTimestampTicks<=lastSelectedTicks||(input.SourceTimestampTicks-old.SourceTimestampTicks)/(double)frequency>.1))
         {transitions.Dequeue();StaleTransitions++;}
-        bool changed=buttons.HasValue&&(buttons!=input.Buttons||leftTrigger!=(input.L2>0)||rightTrigger!=(input.R2>0));
-        buttons=input.Buttons;leftTrigger=input.L2>0;rightTrigger=input.R2>0;
+        // Only contact edges are queued. Storing every trajectory coordinate
+        // would add latency when sampling a 250 Hz source at radio cadence.
+        bool changed=buttons.HasValue&&(buttons!=input.Buttons||leftTrigger!=(input.L2>0)||
+            rightTrigger!=(input.R2>0)||touchActive!=input.Ps5Touch.Active);
+        buttons=input.Buttons;leftTrigger=input.L2>0;rightTrigger=input.R2>0;touchActive=input.Ps5Touch.Active;
         if(changed)
         {
             if(transitions.Count>=16){StaleTransitions+=transitions.Count;transitions.Clear();Resyncs++;}

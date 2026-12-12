@@ -1,0 +1,32 @@
+<UserControl x:Class="Y700Switch2V60Viiper.PresetStrip"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <Border Background="White" CornerRadius="13" Padding="13,10" BorderBrush="{DynamicResource Line}" BorderThickness="1" Margin="0,0,0,12">
+  <Grid>
+   <Grid x:Name="Selectors">
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="Auto"/><ColumnDefinition Width="0.85*" MinWidth="120"/>
+     <ColumnDefinition Width="Auto"/><ColumnDefinition Width="1.15*" MinWidth="115"/><ColumnDefinition Width="Auto"/>
+    </Grid.ColumnDefinitions>
+    <TextBlock Text="输出模式" VerticalAlignment="Center" Margin="1,0,10,0" FontWeight="SemiBold"/>
+    <ComboBox x:Name="ModeBox" Grid.Column="1" ItemsSource="{Binding Modes}" SelectedValuePath="Mode"
+              DisplayMemberPath="Label" SelectedValue="{Binding Mode,Mode=TwoWay}" Margin="0"
+              ToolTip="选择要编辑的输出模式，不切换游戏中的手柄" AutomationProperties.Name="编辑输出模式"/>
+    <TextBlock Grid.Column="2" Text="预设" Margin="18,0,10,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
+    <ComboBox x:Name="PresetBox" Grid.Column="3" Margin="0" ItemsSource="{Binding Names}" SelectedItem="{Binding Current,Mode=TwoWay}"
+              IsEnabled="{Binding CanSwitch}" AutomationProperties.Name="当前预设" ToolTip="选择后立即应用。请先保存或撤销未完成的更改。"/>
+    <StackPanel Grid.Column="4" Orientation="Horizontal" Margin="8,0,0,0">
+     <Button x:Name="Copy" Content="另存为" Click="BeginEdit" Margin="0,0,6,0" Padding="10,8" ToolTip="用当前设置创建并应用新预设"/>
+     <Button x:Name="Rename" Content="重命名" IsEnabled="{Binding CanSwitch}" Click="BeginEdit" Margin="0,0,6,0" Padding="10,8"/>
+     <Button x:Name="Delete" Content="删除" IsEnabled="{Binding CanDelete}" Click="BeginEdit" Margin="0" Padding="10,8"/>
+    </StackPanel>
+   </Grid>
+   <DockPanel x:Name="Editor" Visibility="Collapsed" LastChildFill="True" PreviewKeyDown="EditKey">
+    <TextBlock x:Name="Caption" VerticalAlignment="Center" Margin="0,0,12,0" FontWeight="SemiBold" MaxWidth="380" TextTrimming="CharacterEllipsis"/>
+    <Button Content="取消" Click="Cancel" DockPanel.Dock="Right" Margin="0" Padding="14,8"/>
+    <Button x:Name="ConfirmButton" Style="{DynamicResource Primary}" Click="Confirm" DockPanel.Dock="Right" Margin="8,0" Padding="14,8"/>
+    <TextBox x:Name="NewName" MaxLength="24" Padding="8,4" VerticalContentAlignment="Center" BorderBrush="{DynamicResource Accent}" AutomationProperties.Name="预设名称"/>
+   </DockPanel>
+  </Grid>
+ </Border>
+</UserControl>

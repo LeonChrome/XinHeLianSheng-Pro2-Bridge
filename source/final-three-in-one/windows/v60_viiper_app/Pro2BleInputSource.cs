@@ -299,7 +299,7 @@ public sealed partial class Pro2BleInputSource :
     private uint notifyHandlerOver1MsCount;
     private uint notifyHandlerOver4MsCount;
     private uint notifyHandlerOver8MsCount;
-    private double rumbleGain = 1.0;
+    private RumbleGainProfile rumbleGain = RumbleGainProfile.Unity;
     private StickProcessingMode stickProcessingMode = StickProcessingOption.Default.Mode;
     private string status = "未连接真实 Pro2 BLE。";
     private string lastScanDiagnostic = "";
@@ -482,7 +482,8 @@ public sealed partial class Pro2BleInputSource :
         }
     }
 
-    public double RumbleGain
+    public double RumbleGain => RumbleProfile.Master;
+    public RumbleGainProfile RumbleProfile
     {
         get
         {
@@ -493,17 +494,16 @@ public sealed partial class Pro2BleInputSource :
         }
     }
 
-    public void SetRumbleGain(double value)
+    public void SetRumbleGain(double value) => SetRumbleGain(new RumbleGainProfile(value));
+
+    public void SetRumbleGain(RumbleGainProfile profile)
     {
-        if (double.IsNaN(value) || double.IsInfinity(value))
-        {
-            value = 1.0;
-        }
+        ArgumentNullException.ThrowIfNull(profile);
         lock (writeGate)
         {
-            double nextGain = Math.Clamp(value, 0.0, 3.0);
-            if (rumbleGain == nextGain) return;
-            rumbleGain = nextGain;
+            var old = rumbleGain;
+            rumbleGain = profile;
+            if (old.SameOutput(profile)) return;
             ordinaryRumbleHold.Invalidate();
             if (rumbleWriterTask is { IsCompleted: false } && rumbleSignal != null &&
                 rumbleQueue.StopForGainChange(Stopwatch.GetTimestamp()))
@@ -1262,7 +1262,7 @@ public sealed partial class Pro2BleInputSource :
                 {
                     rumbleNativeQueuedCount++;
                     if (!encoded) rumbleFailureCount++;
-                    else if (rumbleGain != 1.0) rumbleNativeScaledCount++;
+                    else if (!rumbleGain.IsUnity) rumbleNativeScaledCount++;
                     else if (!report.Slice(1, 32).SequenceEqual(packet.AsSpan(1, 32)))
                         rumbleNativeMismatchCount++;
                 }
@@ -3744,7 +3744,7 @@ public sealed partial class Pro2BleInputSource :
         }
         rumbleWriterTask = Task.Run(
             () => RumbleWriterLoopAsync(progress, writerCts.Token));
-        progress.Report("[PRO2_OUTPUT] BLE writer started: native_pro2=adaptive_original_events; converted=adaptive_ordered_events; all_modes_max_queue_ms=30; overload=measured_lossy_event_selection; native_payload_preserved=true; pro1_frequency_mapping=pro2_log96 ps5_pcm_frequency_mapping=legacy_hz_proxy_unvalidated; minimum_write_ms=7.5; ordinary_state_refresh_target_ms=12; refresh_clock=write_start; refresh_scope=xbox_ps5_only; refresh_not_source_event=true.");
+        progress.Report("[PRO2_OUTPUT] BLE writer started: native_pro2=adaptive_original_events; converted=adaptive_ordered_events; all_modes_max_queue_ms=30; overload=measured_lossy_event_selection; native_payload_preserved=true; pro1_frequency_mapping=pro2_log96 ps5_pcm_frequency_mapping=" + Pro2RumbleFrequencyPolicy.Mapping + "; minimum_write_ms=7.5; ordinary_state_refresh_target_ms=12; refresh_clock=write_start; refresh_scope=xbox_ps5_only; refresh_not_source_event=true.");
     }
 
     private async Task RumbleWriterLoopAsync(
@@ -3890,12 +3890,12 @@ public sealed partial class Pro2BleInputSource :
                     progress.Report("[PRO2_RUMBLE_NATIVE] queued=" + rumbleNativeQueuedCount +
                         " written=" + rumbleNativeWrittenCount + " scaled=" + rumbleNativeScaledCount +
                         " unity_payload_mismatch=" + rumbleNativeMismatchCount +
-                        " gain=" + RumbleGain.ToString("F1") + " " + rumbleQueue.Telemetry +
+                        " gain=" + RumbleGain.ToString("F2") + " " + RumbleProfile.Telemetry + " " + rumbleQueue.Telemetry +
                         " write_status=" + status + " ble=" + Convert.ToHexString(queued.Data));
                 uint convertedWritten = rumbleWrittenCount - rumbleNativeWrittenCount;
                 if (!queued.Native && (convertedWritten <= 3 || convertedWritten % 100 == 0))
                     progress.Report("[PRO2_RUMBLE_CONVERTED] source=" + queued.Source +
-                        " written=" + convertedWritten + " gain=" + RumbleGain.ToString("F1") +
+                        " written=" + convertedWritten + " gain=" + RumbleGain.ToString("F2") + " " + RumbleProfile.Telemetry +
                         " " + rumbleQueue.Telemetry + " write_status=" + status +
                         " generated_kind=" + queued.GeneratedKind + " " + ordinaryRumbleHold.Telemetry +
                         " ble=" + Convert.ToHexString(queued.Data));
@@ -4392,7 +4392,7 @@ public sealed partial class Pro2BleInputSource :
                " rumble_native_scaled=" + rumbleNativeScaledCount +
                " rumble_native_mismatch=" + rumbleNativeMismatchCount +
                " " + rumbleQueue.Telemetry +
-               " rumble_gain=" + RumbleGain.ToString("F1") +
+               " " + RumbleProfile.Telemetry +
                " parse_fail=" + parseFailCount;
     }
 
@@ -4883,5 +4883,4 @@ public sealed partial class Pro2BleInputSource :
         }
     }
 }
-
 

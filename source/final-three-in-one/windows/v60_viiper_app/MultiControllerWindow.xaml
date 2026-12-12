@@ -3,61 +3,112 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Y700Switch2V60Viiper"
         Title="手柄连接与模式" Width="900" Height="820" MinWidth="620" MinHeight="480"
-        WindowStartupLocation="CenterOwner" Background="#F5F7F6" Foreground="#192824"
+        WindowStartupLocation="CenterOwner" Background="#F3F7F5" Foreground="#123E35"
         FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
     <Window.Resources>
-        <BooleanToVisibilityConverter x:Key="VisibleIf"/>
-        <Style TargetType="Button"><Setter Property="Padding" Value="10,5"/><Setter Property="Margin" Value="0,0,8,0"/>
-            <Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#DFE7E2"/>
-            <Setter Property="Foreground" Value="#234E40"/><Setter Property="Cursor" Value="Hand"/></Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="UltraTheme.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="VisibleIf"/>
+            <Style x:Key="SlotAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                <Setter Property="Padding" Value="12,6"/>
+                <Setter Property="Margin" Value="0,0,7,5"/>
+                <Setter Property="MinHeight" Value="34"/>
+            </Style>
+            <Style x:Key="SlotDetail" TargetType="TextBlock">
+                <Setter Property="TextWrapping" Value="Wrap"/>
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="Foreground" Value="#516B63"/>
+                <Setter Property="Margin" Value="0,3,0,0"/>
+                <Style.Triggers>
+                    <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
     </Window.Resources>
-    <Grid Margin="22">
+    <Grid Margin="22,18,18,16">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <StackPanel Margin="0,0,0,14">
+        <StackPanel Margin="0,0,4,14">
             <TextBlock Text="手柄连接与模式" FontSize="23" FontWeight="SemiBold"/>
-            <TextBlock Text="{Binding MultiControllerSummary}" Margin="0,6,0,4" Foreground="#52685D"/>
-            <TextBlock Text="每只分别选择连接方式、实体手柄与游戏输出，再点连接。有线和无线可以混用；首页控制手柄 1。" TextWrapping="Wrap" Foreground="#667870"/>
+            <TextBlock Text="{Binding MultiControllerSummary}" Margin="0,4,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
         </StackPanel>
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding Pro2Slots}">
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
+            <ItemsControl ItemsSource="{Binding Pro2Slots}" AutomationProperties.Name="手柄列表">
                 <ItemsControl.ItemTemplate><DataTemplate>
-                    <Border Background="White" BorderBrush="#DFE7E2" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,0,4,8">
+                    <Border Style="{StaticResource Card}" Padding="16,13" Margin="0,0,6,12">
                         <StackPanel>
-                            <DockPanel><TextBlock Text="{Binding RateSummary}" DockPanel.Dock="Right" FontWeight="SemiBold" Foreground="#315847"/>
-                                <TextBlock Text="{Binding Name}" FontSize="17" FontWeight="SemiBold" DockPanel.Dock="Left"/>
-                                <TextBlock Text="{Binding ConnectedAddress}" Foreground="#667870" FontSize="11" Margin="12,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></DockPanel>
-                            <local:ControllerConnectionView Compact="True" Margin="0,10,0,8"/>
-                            <WrapPanel Margin="0,6,0,4" IsEnabled="{Binding DataContext.CanOperate, RelativeSource={RelativeSource AncestorType=Window}}">
-                                <TextBlock Text="游戏输出" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Name}" FontSize="17" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Column="1" Text="{Binding ConnectedAddress}" ToolTip="{Binding ConnectedAddress}" Foreground="{StaticResource Muted}"
+                                           FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" Margin="14,0" VerticalAlignment="Center"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                                <Border Grid.Column="2" CornerRadius="8" MaxWidth="396" Padding="10,5">
+                                    <Border.Style><Style TargetType="Border">
+                                        <Setter Property="Background" Value="{StaticResource CanvasBrush}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding VirtualDeviceRunning}" Value="True"><Setter Property="Background" Value="{StaticResource Tint}"/></DataTrigger>
+                                            <DataTrigger Binding="{Binding IsSleeping}" Value="True"><Setter Property="Background" Value="#FFF3DF"/></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style></Border.Style>
+                                    <TextBlock Text="{Binding RateSummary}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                </Border>
+                            </Grid>
+                            <local:ControllerConnectionView Compact="True" ShowHeading="False" Margin="0,10,0,8"/>
+                            <WrapPanel Margin="0,6,0,0" IsEnabled="{Binding DataContext.CanOperate, RelativeSource={RelativeSource AncestorType=Window}}">
+                                <TextBlock Text="游戏输出" VerticalAlignment="Center" Margin="0,0,10,5"/>
                                 <ComboBox ItemsSource="{Binding ModeOptions}" DisplayMemberPath="Label" SelectedValuePath="Mode"
-                                          SelectedValue="{Binding SelectedMode}" Width="135" Margin="0,0,8,0" VerticalContentAlignment="Center"
-                                          AutomationProperties.Name="本槽位输出模式"/>
-                                <Button Content="应用模式" Command="{Binding DataContext.ApplyPro2SlotModeCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
-                                <Button Content="连接 / 应用连接" Command="{Binding DataContext.ConnectPro2SlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
-                                <Button Content="暂停连接" Command="{Binding DataContext.DisconnectPro2SlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
-                                <Button Content="修复输出…" Click="RepairSlotOutput_Click" IsEnabled="{Binding CanRepairConfiguration}" Visibility="{Binding NeedsConfigurationRepair,Converter={StaticResource VisibleIf}}"/>
-                                <Button Content="优化蓝牙" Command="{Binding DataContext.OptimizePro2SlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Visibility="{Binding CanOptimizeBleInput, Converter={StaticResource VisibleIf}}"/>
-                                <Button Content="移除" Command="{Binding DataContext.RemovePro2SlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Visibility="{Binding CanRemove, Converter={StaticResource VisibleIf}}"/>
+                                          SelectedValue="{Binding SelectedMode}" Width="142" Margin="0,0,7,5" MinHeight="34" Padding="8,5"
+                                          VerticalContentAlignment="Center" AutomationProperties.Name="本槽位输出模式"/>
+                                <Button Content="应用模式" Style="{StaticResource SlotAction}" Command="{Binding DataContext.ApplyPro2SlotModeCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"
+                                        ToolTip="仅更换这只手柄的游戏输出，离线时保存所选模式"/>
+                                <Button Style="{StaticResource Primary}" Margin="0,0,7,5" Padding="14,6" MinHeight="34"
+                                        Command="{Binding DataContext.ConnectPro2SlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"
+                                        ToolTip="按所选连接方式和输出模式连接这只手柄">
+                                    <TextBlock>
+                                        <TextBlock.Style><Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="连接"/>
+                                            <Style.Triggers><DataTrigger Binding="{Binding InputChoicePending}" Value="True"><Setter Property="Text" Value="应用连接"/></DataTrigger></Style.Triggers>
+                                        </Style></TextBlock.Style>
+                                    </TextBlock>
+                                </Button>
+                                <Button Content="暂停连接" Style="{StaticResource SlotAction}" Command="{Binding DataContext.DisconnectPro2SlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                                <Button Content="修复输出…" Style="{StaticResource SlotAction}" Click="RepairSlotOutput_Click" IsEnabled="{Binding CanRepairConfiguration}" Visibility="{Binding NeedsConfigurationRepair,Converter={StaticResource VisibleIf}}"/>
+                                <Button Content="优化蓝牙" Style="{StaticResource SlotAction}" Command="{Binding DataContext.OptimizePro2SlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Visibility="{Binding CanOptimizeBleInput, Converter={StaticResource VisibleIf}}"/>
+                                <Button Content="移除" Style="{StaticResource SlotAction}" Foreground="#91462C" Command="{Binding DataContext.RemovePro2SlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Visibility="{Binding CanRemove, Converter={StaticResource VisibleIf}}"/>
                             </WrapPanel>
-                            <TextBlock Text="{Binding InputConnectionSummary}" Foreground="#315847" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,3"/>
-                            <TextBlock Text="{Binding DisplayStatus}" Foreground="#667870" FontSize="12" TextTrimming="CharacterEllipsis" MaxHeight="18"/>
-                            <TextBlock Text="{Binding ModeSummary}" Foreground="#315847" FontSize="11"/>
-                            <TextBlock Text="{Binding SleepStatus}" Foreground="#667870" FontSize="11" TextWrapping="Wrap"/>
-                            <Expander Header="校准与诊断" Margin="0,3,0,0"><StackPanel>
-                                <WrapPanel Margin="0,8,0,6" IsEnabled="{Binding DataContext.CanOperate, RelativeSource={RelativeSource AncestorType=Window}}">
-                                    <Button Content="零位校准" Command="{Binding DataContext.CalibrateStickCenterSlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
-                                    <Button Content="行程校准" Command="{Binding DataContext.CalibrateStickRangeSlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
-                                    <Button Content="陀螺仪校准" Command="{Binding DataContext.CalibrateGyroSlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
-                                </WrapPanel>
-                                <TextBlock Text="{Binding StickCalibrationStatus}" TextWrapping="Wrap" Foreground="#52685D" FontSize="12"/>
-                                <TextBlock Text="{Binding GyroCalibrationStatus}" TextWrapping="Wrap" Foreground="#52685D" FontSize="12"/>
-                                <TextBlock Text="{Binding DiagnosticSummary}" TextWrapping="Wrap" Foreground="#52685D" FontSize="12" Margin="0,6,0,0"/>
-                            </StackPanel></Expander>
+                            <WrapPanel Margin="0,1,0,0">
+                                <TextBlock Text="{Binding InputConnectionSummary}" FontSize="12" Margin="0,0,16,0" TextWrapping="Wrap">
+                                    <TextBlock.Style><Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                                        <Style.Triggers><DataTrigger Binding="{Binding InputChoicePending}" Value="True">
+                                            <Setter Property="Foreground" Value="#885718"/><Setter Property="FontWeight" Value="SemiBold"/>
+                                        </DataTrigger></Style.Triggers>
+                                    </Style></TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding ModeSummary}" Foreground="{StaticResource Accent}" FontSize="12" TextWrapping="Wrap"/>
+                            </WrapPanel>
+                            <TextBlock Text="{Binding DisplayStatus}" Style="{StaticResource SlotDetail}"/>
+                            <TextBlock Text="{Binding SleepStatus}" Style="{StaticResource SlotDetail}"/>
+                            <Expander Header="校准与诊断" Margin="0,8,0,0">
+                                <StackPanel>
+                                    <WrapPanel Margin="0,8,0,0" IsEnabled="{Binding DataContext.CanOperate, RelativeSource={RelativeSource AncestorType=Window}}">
+                                        <Button Content="零位校准" Style="{StaticResource SlotAction}" Command="{Binding DataContext.CalibrateStickCenterSlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                                        <Button Content="行程校准" Style="{StaticResource SlotAction}" Command="{Binding DataContext.CalibrateStickRangeSlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                                        <Button Content="陀螺仪校准" Style="{StaticResource SlotAction}" Command="{Binding DataContext.CalibrateGyroSlotCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding StickCalibrationStatus}" Style="{StaticResource SlotDetail}"/>
+                                    <TextBlock Text="{Binding GyroCalibrationStatus}" Style="{StaticResource SlotDetail}"/>
+                                    <TextBlock Text="{Binding DiagnosticSummary}" Style="{StaticResource SlotDetail}" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </Expander>
                         </StackPanel>
                     </Border>
                 </DataTemplate></ItemsControl.ItemTemplate>
             </ItemsControl>
         </ScrollViewer>
-        <TextBlock Grid.Row="2" Text="更改连接选项后点击连接才生效；应用模式只更换本槽位的游戏输出。自动休眠和 133Hz 蓝牙优化仅用于 Pro2 无线。" TextWrapping="Wrap" Foreground="#667870" FontSize="12" Margin="0,10,0,0"/>
+        <TextBlock Grid.Row="2" Text="首页控制手柄 1。有线和无线可混用，主机模式和 133 Hz 蓝牙优化仅适用于 Pro2 无线连接。"
+                   TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,10,4,0"/>
     </Grid>
 </Window>

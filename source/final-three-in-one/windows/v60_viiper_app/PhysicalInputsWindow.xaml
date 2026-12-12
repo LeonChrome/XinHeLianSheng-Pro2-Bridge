@@ -2,30 +2,40 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="NFC 读卡" Width="700" Height="600" MinWidth="540" MinHeight="440"
-        WindowStartupLocation="CenterOwner" Background="#F5F8F6" Foreground="#253C32">
+        WindowStartupLocation="CenterOwner" Background="#F3F7F5" Foreground="#123E35"
+        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
     <Window.Resources>
-        <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
-        <Style TargetType="Button"><Setter Property="Padding" Value="14,8"/><Setter Property="Margin" Value="0,0,8,6"/></Style>
+        <ResourceDictionary Source="UltraTheme.xaml"/>
     </Window.Resources>
-    <Grid Margin="24">
+    <Grid Margin="22,18">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel>
-            <TextBlock Text="NFC 读卡" FontSize="24" FontWeight="SemiBold"/>
-            <TextBlock Text="先在首页或“管理手柄”连接手柄，再选择需要读卡的槽位。" Foreground="#667870" Margin="0,8,0,12"/>
-            <ComboBox x:Name="SlotChoice" Width="130" HorizontalAlignment="Left" SelectedIndex="0" SelectionChanged="Slot_Changed" Margin="0,0,0,12">
-                <ComboBoxItem Content="手柄 1"/><ComboBoxItem Content="手柄 2"/><ComboBoxItem Content="手柄 3"/><ComboBoxItem Content="手柄 4"/>
-            </ComboBox>
-            <TextBlock Text="Pro2 无线支持 NTAG215 / amiibo 只读，读卡时暂停震动。Pro1 蓝牙为试验支持，读卡时暂停输入和震动。标签贴近手柄顶部 NFC 区；USB 暂不支持。" Foreground="#667870"/>
+            <DockPanel>
+                <ComboBox x:Name="SlotChoice" Width="136" DockPanel.Dock="Right" SelectedIndex="0" SelectionChanged="Slot_Changed"
+                          AutomationProperties.Name="读卡手柄" Margin="0" Padding="9,6" VerticalAlignment="Center">
+                    <ComboBoxItem Content="手柄 1"/><ComboBoxItem Content="手柄 2"/><ComboBoxItem Content="手柄 3"/><ComboBoxItem Content="手柄 4"/>
+                </ComboBox>
+                <TextBlock Text="NFC 读卡" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </DockPanel>
+            <TextBlock Text="选择已连接的无线手柄，将 NTAG215 或 amiibo 贴稳在手柄顶部。" Margin="0,10,0,4" TextWrapping="Wrap"/>
+            <TextBlock Text="读卡时 Pro2 暂停震动，Pro1 蓝牙（实验）暂停输入和震动。此处不支持 USB。" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
         </StackPanel>
-        <WrapPanel Grid.Row="1" Margin="0,14,0,4">
-            <Button x:Name="NfcButton" Content="读取标签" ToolTip="一次读取最长约30秒；出现明确错误时会有限恢复" Click="ReadNfc_Click" IsEnabled="False"/>
-            <Button x:Name="CancelNfcButton" Content="取消" Click="CancelNfc_Click" IsEnabled="False"/>
-            <Button x:Name="SaveNfcButton" Content="保存 .bin…" Click="SaveNfc_Click" IsEnabled="False"/>
+        <WrapPanel Grid.Row="1" Margin="0,14,0,6">
+            <Button x:Name="NfcButton" Content="读取标签" Style="{StaticResource Primary}" Margin="0,0,8,6"
+                    ToolTip="读取最长约 30 秒" Click="ReadNfc_Click" IsEnabled="False"/>
+            <Button x:Name="CancelNfcButton" Content="取消" Margin="0,0,8,6" Click="CancelNfc_Click" IsEnabled="False"/>
+            <Button x:Name="SaveNfcButton" Content="保存 .bin…" Margin="0,0,0,6" Click="SaveNfc_Click" IsEnabled="False"/>
         </WrapPanel>
-        <TextBox Grid.Row="2" x:Name="Evidence" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" BorderBrush="#CCD9D1" Padding="10" Margin="0,8,0,0" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"/>
-        <StackPanel Grid.Row="3" Margin="0,12,0,0">
-            <TextBlock x:Name="StatusText" Foreground="#667870"/>
-            <TextBlock Text="原始文件可供支持它的模拟器载入；不会自动向游戏转发 NFC，也不校验 amiibo 密钥和签名。" Foreground="#667870" FontSize="12" Margin="0,7,0,0"/>
+        <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0" Padding="14">
+            <TextBox x:Name="Evidence" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                     AutomationProperties.Name="手柄与标签读取结果" Background="Transparent" BorderThickness="0" Padding="0"
+                     Foreground="{StaticResource Ink}" FontFamily="Consolas, Microsoft YaHei UI" FontSize="13"/>
+        </Border>
+        <StackPanel Grid.Row="3" Margin="0,8,0,0">
+            <ScrollViewer MaxHeight="64" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <TextBlock x:Name="StatusText" Foreground="{StaticResource Accent}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </ScrollViewer>
+            <TextBlock Text="仅读取原始数据，不验证真实性，也不会自动发送给游戏。" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
         </StackPanel>
     </Grid>
 </Window>

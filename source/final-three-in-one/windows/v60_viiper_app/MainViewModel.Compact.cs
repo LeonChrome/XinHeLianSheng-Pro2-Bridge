@@ -36,7 +36,6 @@ public sealed partial class MainViewModel
                 await RunExclusiveAsync("切换兼容模式", token => SwitchModeAsync(ProfileFor(mode), token));
             else SelectMode(mode);
             RefreshCompactPresentation();
-            RefreshWirelessPresentation();
         });
 
     public ICommand CancelConnectionCommand => cancelCommand ??=
@@ -58,7 +57,7 @@ public sealed partial class MainViewModel
     {
         get
         {
-            if (IsBluetoothOutput) return wirelessOutput?.UsbConnected==true?"实体输入；外发完成率见日志":"连接后测量真实输入";
+            if (IsBluetoothOutput) return compactInputRate != "—" ? "实体输入 · 接收端速率未测" : "等待实体输入";
             if (PrimaryPhysical is { } physical) return physical.IsRunning ? "原生 HID 输入 · 不补帧" : physical.Status;
             Pro2RateEvidence rate = inputSource.GetRateEvidence();
             if (!rate.Connected || !rate.Running) return "连接后持续测量真实输入";
@@ -78,6 +77,7 @@ public sealed partial class MainViewModel
     {
         get
         {
+            if (IsBluetoothOutput) return "转发中显示实体手柄最近上报的电量档位。";
             if (PrimaryPhysical != null) return "读取实体 HID 报告；档位不是精确容量，未知时不按电压推算。";
             var battery = inputSource.GetBatterySnapshot();
             string unavailable = inputSource.BatteryLevelReadStatus == "read_not_permitted"
@@ -100,7 +100,7 @@ public sealed partial class MainViewModel
     public string CompactParsedRate => compactParsedRate;
     public string CompactInputAge => compactInputAge;
     public string CompactFirmware => IsBluetoothOutput ? WirelessFirmware : PrimaryPhysical != null ? "未读取" : Pro2DevicePresentation.Firmware(inputSource.FirmwareInfo, inputSource.IsTransportConnected);
-    public string CompactFirmwareHint => PrimaryPhysical != null ? "当前输入：" + PrimaryPhysical.Device.Kind : inputSource.FirmwareInfo is { } info
+    public string CompactFirmwareHint => IsBluetoothOutput ? "转发输入的固件版本，未取得时不推算" : PrimaryPhysical != null ? "当前输入：" + PrimaryPhysical.Device.Kind : inputSource.FirmwareInfo is { } info
         ? "蓝牙补丁 " + info.BluetoothPatchVersion + " · DSP " + (info.DspVersion ?? "未报告")
         : "连接时读取手柄的实际固件版本";
     public string CompactHeadset
@@ -113,8 +113,12 @@ public sealed partial class MainViewModel
             return Pro2DevicePresentation.Headset(state, fresh, inputSource.IsTransportConnected);
         }
     }
-    public string CompactHapticSource => (session ?? pro2Slots[0].Session)?.FeedbackSource ?? "等待游戏反馈";
-    public string CompactActualMode => pro2Slots[0].Session?.Profile.Label ??
+    public string CompactHapticSource => IsBluetoothOutput
+        ? wirelessOutput is { RadioFinished: false, AcceptedFeedback: > 0 } relay
+            ? relay.OutputMode == WirelessPadMode.Pro1 ? "Pro1 · HD 震动" : "蓝牙 · 普通震动"
+            : "等待接收端反馈"
+        : PrimaryOutputSession?.FeedbackSource ?? "等待游戏反馈";
+    public string CompactActualMode => IsBluetoothOutput ? OutputRouteText : pro2Slots[0].Session?.Profile.Label ??
         (session?.Profile.Label ?? (Running ? "手柄 1 输出未启动；其他槽位独立运行" : "尚未创建虚拟手柄"));
     public string CompatibilityTitle => BleCompatibilityInspector.Current.Plan.Title;
     public string CompatibilityGuidance => BleCompatibilityInspector.Current.Plan.Guidance;
@@ -146,16 +150,17 @@ public sealed partial class MainViewModel
             : inputSource.IsTransportConnected && HasVirtualOutputWarning
             ? new(VirtualOutputStateText, VirtualOutputSummary, "实体蓝牙保持连接。" + VirtualOutputDetail)
             : Pro2ConnectionPresentation.Create(inputSource.ConnectionPhase,
-            inputSource.IsTransportConnected, Running, Busy, AutoReconnectEnabled, inputSource.IsGameplayReady);
+            inputSource.IsTransportConnected, Running && (pro2Slots[0].VirtualDeviceRunning || !pro2Slots.Skip(1).Any(s => s.VirtualDeviceRunning)), Busy, AutoReconnectEnabled, inputSource.IsGameplayReady);
     public string CompactConnectionTitle => ConnectionPresentation.Title;
     public string CompactConnectionHint => ConnectionPresentation.Hint;
-    public string CompactConnectText => pro2Slots[0].InputChoicePending ? "连接所选手柄" : ShowVirtualOutputRepair ? "虚拟输出待修复" : PrimaryPhysical is { } physical ? !physical.IsRunning ? "重新连接手柄" : pro2Slots[0].VirtualDeviceRunning ? "游戏输出已启动" : "进入游戏" : inputSource.ConnectionPhase == Pro2ConnectionPhase.Scanning ? "正在搜索…" :
+    private bool ResumePausedPrimary => PrimaryPhysical == null && pro2Slots[0].VirtualDeviceRunning && !inputSource.IsRunning && !pro2Slots[0].AutoReconnectEnabled && !AutoReconnectEnabled && !IsPrimarySleeping && !HasVirtualOutputWarning;
+    public string CompactConnectText => ResumePausedPrimary ? "重新连接手柄" : pro2Slots[0].InputChoicePending ? "连接所选手柄" : ShowVirtualOutputRepair ? "虚拟输出待修复" : PrimaryPhysical is { } physical ? !physical.IsRunning ? "重新连接手柄" : pro2Slots[0].VirtualDeviceRunning ? "游戏输出已启动" : "进入游戏" : inputSource.ConnectionPhase == Pro2ConnectionPhase.Scanning ? "正在搜索…" :
         inputSource.ConnectionPhase == Pro2ConnectionPhase.Connecting ? "正在连接…" :
         inputSource.ConnectionPhase == Pro2ConnectionPhase.Initializing ? "正在初始化…" :
         inputSource.IsTransportConnected && inputSource.ConnectionPhase == Pro2ConnectionPhase.Measuring ? "正在测速…" :
         inputSource.IsRunning && !inputSource.IsGameplayReady && !Running ? "等待输入恢复" :
         pro2Slots[0].VirtualDeviceRunning ? "游戏输出已启动" : inputSource.IsRunning ? "进入游戏" : "连接 Pro2";
-    public bool CompactCanConnect => pro2Slots[0].InputChoicePending ? CanOperate : PrimaryPhysical != null ? CanOperate && (!PrimaryPhysical.IsRunning || !pro2Slots[0].VirtualDeviceRunning) : CanOperate && !pro2Slots[0].VirtualDeviceRunning &&
+    public bool CompactCanConnect => ResumePausedPrimary ? CanOperate : pro2Slots[0].InputChoicePending ? CanOperate : PrimaryPhysical != null ? CanOperate && (!PrimaryPhysical.IsRunning || !pro2Slots[0].VirtualDeviceRunning) : CanOperate && !pro2Slots[0].VirtualDeviceRunning &&
         inputSource.ConnectionPhase is not (Pro2ConnectionPhase.Scanning or Pro2ConnectionPhase.Connecting or
             Pro2ConnectionPhase.Initializing or Pro2ConnectionPhase.Measuring) &&
         (!inputSource.IsRunning || inputSource.IsGameplayReady);
@@ -180,9 +185,8 @@ public sealed partial class MainViewModel
 
     public void RefreshCompactTelemetry()
     {
-        RefreshWirelessPresentation();
-        if (IsBluetoothOutput) { RefreshWirelessTelemetry(); FlushCompactLog(); return; }
-        if (PrimaryPhysical is { } physical) { RefreshPhysicalCompactTelemetry(physical); return; }
+        if (IsBluetoothOutput) { RefreshWirelessTelemetry(); RefreshWirelessPresentation(); OnPropertyChanged(nameof(EnvironmentReportText)); FlushCompactLog(); return; }
+        if (PrimaryPhysical is { } physical) { compactSampleTicks = 0; RefreshPhysicalCompactTelemetry(physical); return; }
         var counters = inputSource.GetCompactCounters();
         long now = Stopwatch.GetTimestamp();
         if (compactSampleTicks != 0)
@@ -191,6 +195,7 @@ public sealed partial class MainViewModel
             bool monotonic = counters.Raw >= compactRaw && counters.Fd2 >= compactFd2 &&
                              counters.Parsed >= compactParsed;
             bool live = inputSource.IsTransportConnected && counters.LastTicks > 0 && monotonic &&
+                Stopwatch.GetElapsedTime(counters.LastTicks, now).TotalMilliseconds is >= 0 and < 500 &&
                 double.IsFinite(seconds) && seconds > 0;
             compactInputRate = live ? ((counters.Fd2 - compactFd2) / seconds).ToString("0.0") : "—";
             compactRawRate = live ? ((counters.Raw - compactRaw) / seconds).ToString("0.0") + " Hz" : "—";
@@ -237,6 +242,7 @@ public sealed partial class MainViewModel
                      nameof(CompactConnectText), nameof(CompactCanConnect), nameof(CompactStateText), nameof(CompactFirmware), nameof(CompactFirmwareHint), nameof(CompactHeadset), nameof(EnvironmentReportText) })
             OnPropertyChanged(property);
         OnPropertyChanged(nameof(CompactCanStop));
+        RefreshWirelessPresentation();
     }
 
     private void OnInputConnectionStateChanged()

@@ -85,7 +85,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     private string professionalStaticGyroYRaw = "0";
     private string professionalStaticGyroZRaw = "0";
     private string professionalHidAuditStatusText = "HID Audit: Normal · final report gyro follows selected_output_ds_raw.";
-    private double rumbleMultiplier = 1.0;
     private double ps5GyroScale = 1.0;
     private bool professionalInvertGyroPitch;
     private bool professionalInvertGyroYaw;
@@ -100,6 +99,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         sessionLog = new SessionLogWriter(previewOnly
             ? Path.Combine(Path.GetTempPath(), "PRO2-ui-smoke-logs") : null);
         userSettings = previewOnly ? new V60UserSettings() : V60UserSettings.Load();
+        userSettings.InitializePresets();
         InitializeRearButtonSettings();
         InitializeFaceMapping();
         InitializeStickDeadzones();
@@ -193,9 +193,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         PulseGyroZCommand = new RelayCommand(_ => StartProfessionalHidPulse("Z"));
         StopCommand = new RelayCommand(_ => RunExclusiveAsync("停止虚拟设备", _ => StopAsync()));
         ClearLogCommand = new RelayCommand(_ => ClearLog());
-        rumbleMultiplier =
-            V60UserSettings.NormalizeRumbleMultiplier(
-                userSettings.RumbleMultiplier);
+        InitializePresetControls();
         ps5GyroScale =
             V60UserSettings.NormalizePs5GyroScale(
                 userSettings.Ps5GyroScalePitch);
@@ -233,7 +231,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             SaveUserSettings("[STARTUP]");
         }
         selectedMode = ModeFromKey(userSettings.SelectedModeKey);
-        inputSource.SetRumbleGain(rumbleMultiplier);
+        FollowPrimaryMode(selectedMode);
         inputSource.SetStickProcessingMode(SelectedStickProcessingOption.Mode);
         ApplyPro2SlotRuntimeOptions();
         AppendLog("[SESSION_LOG] " + sessionLog.FilePath);
@@ -261,7 +259,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
                   (SessionLogWriter.MaxLogBytes / 1024 / 1024) +
                   "MB; recent status remains live in a bounded 128KB snapshot; VIIPER server log level=info.");
         AppendLog("[RUNTIME] " + RuntimeReadinessText);
-        AppendLog("[RUMBLE_GAIN] multiplier=" + rumbleMultiplier.ToString("F1"));
+        AppendLog("[RUMBLE_GAIN] " + GainFor(selectedMode).Telemetry);
         AppendLog("[STARTUP] launch_at_login=" + launchAtLoginEnabled +
                   " auto_reconnect_on_startup=" + autoReconnectOnStartupEnabled +
                   " selected_mode=" + ModeKey(selectedMode));
@@ -337,6 +335,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(CanManualBleControl));
             OnPropertyChanged(nameof(CanTryWin11Compatibility));
             (ApplyRearButtonsCommand as RelayCommand)?.RefreshCanExecute();
+            RefreshMappingControls();
+            (SaveFaceMappingCommand as RelayCommand)?.RefreshCanExecute();
             OnPropertyChanged(nameof(CompactCanConnect));
             OnPropertyChanged(nameof(CanCalibrateSelectedInput));
             RefreshWirelessPresentation();
@@ -455,35 +455,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public double RumbleMultiplier
     {
-        get => rumbleMultiplier;
-        set
-        {
-            double normalized =
-                V60UserSettings.NormalizeRumbleMultiplier(value);
-            if (Math.Abs(rumbleMultiplier - normalized) < 0.001)
-            {
-                return;
-            }
-
-            rumbleMultiplier = normalized;
-            ApplyPro2SlotRuntimeOptions();
-            userSettings.RumbleMultiplier = normalized;
-            try
-            {
-                if (!previewOnly) userSettings.Save();
-            }
-            catch (Exception ex)
-            {
-                AppendLog("[RUMBLE_GAIN] settings save warning: " + ex.Message);
-            }
-            AppendLog("[RUMBLE_GAIN] multiplier=" + normalized.ToString("F1"));
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(RumbleMultiplierText));
-        }
+        get => CurrentTuning.Master / 100d;
+        set => ChangeTuning(CurrentTuning with { Master = (int)Math.Round(V60UserSettings.NormalizeRumbleMultiplier(value) * 100) });
     }
 
-    public string RumbleMultiplierText =>
-        rumbleMultiplier.ToString("F1") + "x";
+    public string RumbleMultiplierText => RumbleMultiplier.ToString("0.00") + "x";
 
     public double Ps5GyroScale
     {
@@ -926,12 +902,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     {
         foreach (Pro2ControllerSlot slot in pro2Slots)
         {
-            slot.InputSource.SetRumbleGain(rumbleMultiplier);
+            ApplySlotGain(slot, SlotOutputMode(slot));
             slot.InputSource.SetRuntimeBatteryRefreshEnabled(runtimeBatteryRefreshEnabled);
             slot.InputSource.SetStickProcessingMode(SelectedStickProcessingOption.Mode);
             slot.InputSource.SetStickDeadzones(userSettings.StickDeadzones);
             slot.PhysicalInput?.SetDeadzones(userSettings.StickDeadzones);
-            slot.PhysicalInput?.SetRumbleGain(rumbleMultiplier);
             ApplySavedStickCalibration(
                 slot,
                 LastKnownPro2AddressForSlot(slot),
@@ -3068,6 +3043,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
                 userSettings.RearButtons,
                 userSettings.FaceButtons);
             session = createdSession;
+            ApplySlotGain(pro2Slots[0],runtimeProfile.Mode);
             await createdSession.StartAsync(cancellationToken);
             SetActiveMode(runtimeProfile.Mode);
             if ((runtimeProfile.Mode == ViiperVirtualMode.DualSenseLike ||
@@ -3161,8 +3137,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
         try
         {
+            ApplySlotGain(slot,slotProfile.Mode);
             await createdSession.StartAsync(cancellationToken);
             slot.Session = createdSession;
+            ApplySlotGain(slot,slotProfile.Mode);
             slot.VirtualDeviceRunning = true;
             slot.Status = "虚拟 " + runtimeProfile.Label + " 已创建，等待真实手柄连接。";
             slot.RefreshFromSource();
@@ -3628,6 +3606,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public async Task StopAsync()
     {
+        CancelHdTrial();
         await StopWirelessOutputCoreAsync();
         enterGamePending = false;
         await StopAutoReconnectAsync();
@@ -3753,6 +3732,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public async Task ShutdownAsync()
     {
+        CancelHdTrial();
+        FlushTuning();
         if (previewOnly)
         {
             lifetimeCts.Cancel();
@@ -4343,6 +4324,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         }
 
         selectedMode = mode;
+        FollowPrimaryMode(mode);
         userSettings.SelectedModeKey = ModeKey(mode);
         SaveUserSettings("[MODE_SELECT]");
         OnPropertyChanged(nameof(IsDualSenseSelected));
@@ -4529,5 +4511,3 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 }
-
-

@@ -140,8 +140,13 @@ public sealed class RearButtonEditor : RearEditorObservable
     public IEnumerable<RearButtonChoice> OtherButtons => Buttons.Where(c => (c.Key &
         (GamepadButtons.North | GamepadButtons.East | GamepadButtons.South | GamepadButtons.West |
          GamepadButtons.DPadUp | GamepadButtons.DPadDown | GamepadButtons.DPadLeft | GamepadButtons.DPadRight)) == 0);
-    public string ActionSummary => (Enabled ? "" : "未启用 · ") + (Delay == "0" ? "" : "等待 " + Delay + "ms → ") + MappingSummary +
-        (IsRepeat ? " → 连发 " + Duration + "/" + Gap + "ms" : IsSequence ? " → " + Steps.Count + " 个后续动作" : IsTimed ? " → " + Duration + "ms 后松开" : " → 松开停止");
+    public string ActionSummary => !Enabled && TouchAction == Ps5TouchGesture.None && !Buttons.Any(b => b.Selected)
+        ? "选择输出按键，勾选「启用」后保存。"
+        : (Enabled ? "" : "未启用 · ") + (Delay == "0" ? "" : "等待 " + Delay + " ms → ") + MappingSummary +
+        (IsRepeat ? " · 按 " + Duration + " ms / 松 " + Gap + " ms · " + (Count == "0" ? "按住持续" : "最多 " + Count + " 次")
+            : IsSequence ? " → " + Steps.Count + " 个后续动作" : IsTimed ? " → " + Duration + " ms 后松开" : " → 松开停止");
+    public string ValidationHint => TryBuild(out _, out var error) ? "" : error;
+    public bool CanAddStep => Steps.Count < 16;
     public string SequencePreview => "起始：" + MappingSummary + string.Concat(Steps.Select(s =>
         " → " + string.Join("+", s.Choices.Where(c => c.Key != GamepadButtons.None && (c.Key & (s.First | s.Second)) != 0).Select(c => c.Label)) +
         (s.TouchAction != Ps5TouchGesture.None ? "[" + Ps5TouchGestures.Choices.First(c => c.Gesture == s.TouchAction).Label + "]" : "") + " (" + s.Delay + "+" + s.Duration + "ms)"));
@@ -161,17 +166,28 @@ public sealed class RearButtonEditor : RearEditorObservable
         Buttons = new(RearButtonChoice.Choices(ps5, nintendo).Where(c => c.Key != GamepadButtons.None));
         foreach (var choice in Buttons) choice.Selected = (binding.Buttons & choice.Key) != 0;
         foreach (var choice in Buttons) choice.PropertyChanged += (_, _) => Changed(nameof(MappingSummary));
-        Steps.CollectionChanged += (_, _) => { for (int i = 0; i < Steps.Count; i++) Steps[i].StepNumber = i + 2; Changed(nameof(Steps)); };
+        Steps.CollectionChanged += (_, _) =>
+        {
+            for (int i = 0; i < Steps.Count; i++) Steps[i].StepNumber = i + 2;
+            Changed(nameof(Steps));
+            Changed(nameof(CanAddStep));
+        };
         foreach (var step in binding.Steps) AddStep(step);
         PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(Action) or nameof(Enabled) or nameof(MappingSummary) or nameof(Delay) or nameof(Duration) or nameof(Gap) or nameof(Count) or nameof(Steps))
-            { Changed(nameof(ActionSummary)); Changed(nameof(SequencePreview)); }
+            { Changed(nameof(ActionSummary)); Changed(nameof(SequencePreview)); Changed(nameof(ValidationHint)); }
         };
         ClearSelectionCommand = new RelayCommand(_ => { foreach (var c in Buttons) c.Selected = false; TouchAction = Ps5TouchGesture.None; });
         RepeatPresetCommand = new RelayCommand(p =>
         {
-            Action = Actions[2]; Duration = Gap = (p as string) switch { "slow" => "160", "fast" => "40", _ => "80" };
+            Action = Actions[2];
+            Gap = (p as string) switch { "slow" => "160", "fast" => "40", _ => "80" };
+            // Gestures need a complete trajectory. Keep the user's valid duration and vary
+            // the release gap. A 40/80/160 ms button preset is too short for any gesture.
+            if (TouchAction == Ps5TouchGesture.None) Duration = Gap;
+            else if (!Number(Duration, Ps5TouchGestures.MinDurationMs, 30000, out _))
+                Duration = Ps5TouchGestures.DefaultDurationMs.ToString(CultureInfo.InvariantCulture);
             Count = "0";
         });
         AddStepCommand = new RelayCommand(_ =>
@@ -198,8 +214,10 @@ public sealed class RearButtonEditor : RearEditorObservable
         bool durationOk = Number(Duration, minDuration, 30000, out int duration);
         bool gapOk = Number(Gap, 30, 30000, out int gap);
         bool countOk = Number(Count, 0, 1000, out int count);
-        if (Enabled && (!delayOk || (IsDurationVisible && !durationOk) || (IsRepeat && (!gapOk || !countOk))))
-        { error = Title + "：延迟0–30000ms，动作时长" + minDuration + "–30000ms，间隔30–30000ms，次数0–1000。"; return false; }
+        if (Enabled && !delayOk) { error = Title + " · 延迟应为 0–30000 ms。"; return false; }
+        if (Enabled && IsDurationVisible && !durationOk) { error = Title + " · 时长应为 " + minDuration + "–30000 ms。"; return false; }
+        if (Enabled && IsRepeat && !gapOk) { error = Title + " · 松开间隔应为 30–30000 ms。"; return false; }
+        if (Enabled && IsRepeat && !countOk) { error = Title + " · 次数应为 0–1000。"; return false; }
         // Hidden or disabled fields cannot prevent disabling a mapping. Invalid
         // unused drafts are stored as safe defaults, never passed to the runtime.
         if (!delayOk) delay = 0;
@@ -207,13 +225,25 @@ public sealed class RearButtonEditor : RearEditorObservable
         if (!gapOk) gap = 80;
         if (!countOk) count = 0;
         var steps = new List<RearButtonStep>();
-        foreach (var step in Enabled && IsSequence ? Steps : Enumerable.Empty<RearStepEditor>())
+        // A temporary disable must not erase a valid sequence on the next launch.
+        foreach (var step in IsSequence ? Steps : Enumerable.Empty<RearStepEditor>())
         {
             var stepKeys = step.First | step.Second;
             var stepTouch = Ps5 ? step.TouchAction : Ps5TouchGesture.None;
-            if ((stepKeys == GamepadButtons.None && stepTouch == Ps5TouchGesture.None) || RearButtonBinding.HasOppositeDirections(stepKeys) || !Number(step.Delay, 0, 30000, out int stepDelay) ||
-                !Number(step.Duration, stepTouch != Ps5TouchGesture.None ? Ps5TouchGestures.MinDurationMs : 30, 30000, out int stepDuration))
-            { error = Title + "：请检查后续按键、延迟和按下时长。"; return false; }
+            int stepMin = stepTouch != Ps5TouchGesture.None ? Ps5TouchGestures.MinDurationMs : 30;
+            bool stepDelayOk = Number(step.Delay, 0, 30000, out int stepDelay);
+            bool stepDurationOk = Number(step.Duration, stepMin, 30000, out int stepDuration);
+            string problem = (stepKeys == GamepadButtons.None && stepTouch == Ps5TouchGesture.None) ? "请选择按键或手势。"
+                : RearButtonBinding.HasOppositeDirections(stepKeys) ? "相反方向不能同时选择。"
+                : !stepDelayOk ? "间隔应为 0–30000 ms。"
+                : !stepDurationOk ? $"时长应为 {stepMin}–30000 ms。" : "";
+            if (problem.Length != 0)
+            {
+                // Never store a truncated macro. The UI can retain the last saved sequence.
+                if (!Enabled) { steps.Clear(); break; }
+                error = $"{Title} · {step.StepTitle} · {problem}";
+                return false;
+            }
             steps.Add(new() { Buttons = stepKeys, TouchGesture = stepTouch, DelayMs = stepDelay, PressMs = stepDuration });
         }
         binding = new() { Enabled = Enabled, Action = (RearButtonAction)actionIndex, Buttons = keys,

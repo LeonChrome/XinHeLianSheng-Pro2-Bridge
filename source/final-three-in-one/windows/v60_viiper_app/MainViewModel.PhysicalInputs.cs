@@ -11,7 +11,9 @@ public sealed partial class MainViewModel
 {
     private NintendoPhysicalInputSource? PrimaryPhysical => pro2Slots[0].PhysicalInput;
     public bool CanProbePhysicalInputs => !previewOnly;
-    public string PrimaryInputLabel => IsBluetoothOutput ? "实体输入 · "+ControllerInputConfiguration.Options.First(option=>option.Kind==pro2Slots[0].SelectedInputKind).Label : PrimaryPhysical == null ? "真实 FD2 输入" : "真实 HID 输入 · " + PrimaryPhysical.Device.Kind;
+    public string PrimaryInputLabel => IsBluetoothOutput ? "转发输入 · " + InputLabel(activeRelay?.Input.Kind ?? pro2Slots[0].SelectedInputKind)
+        : PrimaryPhysical is { } physical ? "真实 HID 输入 · " + (physical.Device.IsPro1 ? "Pro1" : "Pro2")
+        : pro2Slots[0].IsPhysicalInputSelected && !inputSource.IsRunning ? "真实 HID 输入" : "真实 FD2 输入";
     public string PhysicalInputsReport => string.Join("\n\n",pro2Slots.Where(s=>s.PhysicalInput!=null)
         .Select(s=>s.Name+" · "+s.PhysicalInput!.Device.Label+"\n"+s.PhysicalInput.MetricsSummary));
 
@@ -65,7 +67,7 @@ public sealed partial class MainViewModel
     private NintendoPhysicalInputSource CreatePhysicalSource(NintendoHidDevice device,int slot)
     {
         var source=new NintendoPhysicalInputSource(device,line=>AppendLog("[SLOT "+slot+"] "+line));
-        source.SetDeadzones(userSettings.StickDeadzones); source.SetRumbleGain(rumbleMultiplier);
+        source.SetDeadzones(userSettings.StickDeadzones); source.SetRumbleGain(GainFor(SlotOutputMode(pro2Slots[slot-1])));
         pro2Slots[slot-1].GyroCalibrationStatus="陀螺仪：当前连接可执行三秒静置校准。";
         if (userSettings.PhysicalStickCalibrations.TryGetValue(device.PhysicalId, out var profile))
         {
@@ -189,8 +191,8 @@ public sealed partial class MainViewModel
             while(!token.IsCancellationRequested && slot.PhysicalInput is { } source)
             {
                 await Task.Delay(2000,token);
-                var health=source.Snapshot();
-                if(health.Running && (health.AgeMs<2000 || source.NfcStatus=="读取中")) continue;
+                if (!ReferenceEquals(slot.PhysicalInput, source)) break;
+                if (source.ShouldWaitForPhysicalInput()) continue;
                 if(!slot.Enabled) break;
                 slot.Status="实体输入已离线，等待同一设备返回；虚拟手柄保持在线。";
                 var identity=source.Device.PhysicalId;
@@ -225,18 +227,19 @@ public sealed partial class MainViewModel
     }
     private void RefreshPhysicalCompactTelemetry(NintendoPhysicalInputSource physical)
     {
-        var health=physical.Snapshot();
-        compactInputRate=health.Running&&health.AgeMs<1000?health.Hz.ToString("0.0"):"—";
-        compactRawRate=compactParsedRate=compactInputRate+" Hz";
-        compactInputAge=health.Running?health.AgeMs.ToString("0")+" ms":"—";
-        bool live=physical.TryGetLatest(out var state,out var age)&&age.TotalSeconds<2;
+        // Percentile sorting is reserved for diagnostics. The home page only needs the cached rate.
+        bool live=physical.TryGetLatest(out var state,out var age)&&age.TotalMilliseconds is >= 0 and < 500;
+        compactInputRate=live?physical.CurrentParsedRateHz.ToString("0.0"):"—";
+        compactRawRate=compactParsedRate=live?compactInputRate+" Hz":"—";
+        compactInputAge=live?age.TotalMilliseconds.ToString("0")+" ms":"—";
+        if (!live) state=GamepadState.Neutral();
         compactBattery=state.BatteryPercent==GamepadState.BatteryUnknown?"电量未知":state.BatteryPercent+"%（档位）";
         if(!physical.Device.IsPro1) compactBattery=state.BatteryVoltageMillivolts>0?(state.BatteryVoltageMillivolts/1000.0).ToString("0.00")+" V":"电量未知";
-        compactBatteryVisual=BatteryVisual.Create(state,health.Running,state.BatteryPercent!=GamepadState.BatteryUnknown,live,"原生 HID 报告");
+        compactBatteryVisual=BatteryVisual.Create(state,physical.IsRunning,state.BatteryPercent!=GamepadState.BatteryUnknown,live,"原生 HID 报告");
         if(physical.Device.IsPro1 && state.BatteryPercent!=GamepadState.BatteryUnknown)
         {
             var visualState=state.Clone(); visualState.BatteryLevel=(byte)Math.Round(state.BatteryPercent*.09);
-            compactBatteryVisual=BatteryVisual.Create(visualState,health.Running,true,live,"Pro1 原生档位") with {Level=state.BatteryLevel+" / 4"};
+            compactBatteryVisual=BatteryVisual.Create(visualState,physical.IsRunning,true,live,"Pro1 原生档位") with {Level=state.BatteryLevel+" / 4"};
         }
         foreach(string name in new[]{nameof(PrimaryInputLabel),nameof(CompactInputRate),nameof(CompactRawRate),nameof(CompactParsedRate),
             nameof(CompactBattery),nameof(CompactBatteryVisual),nameof(CompactBatteryHint),nameof(CompactInputAge),nameof(CompactFirmware),

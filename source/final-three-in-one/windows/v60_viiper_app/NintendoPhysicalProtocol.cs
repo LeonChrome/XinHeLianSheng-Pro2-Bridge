@@ -124,8 +124,14 @@ public sealed class NintendoPhysicalParser
 
 public static class Pro1PhysicalRumble
 {
+    // The table is monotonic. Build the inverse once instead of decoding 101
+    // frequency pairs on every single amplitude adjustment in the writer.
+    private static readonly ushort[] AmplitudeLevels=Enumerable.Range(0,101)
+        .Select(i=>Switch1RumbleConverter.Decode([0,(byte)(i<<1),0,0x40]).HighAmplitude).ToArray();
     public static byte[] Neutral => [0,1,0x40,0x40,0,1,0x40,0x40];
     public static byte[] FromPro2(ReadOnlySpan<byte> report, double gain = 1)
+        => FromPro2(report,new RumbleGainProfile(gain));
+    public static byte[] FromPro2(ReadOnlySpan<byte> report, RumbleGainProfile profile)
     {
         if (report.Length != 64 || report[0] != 2) throw new ArgumentException("Expected Pro2 report 02");
         if ((report[1]&0xf0)!=0x50 || (report[17]&0xf0)!=0x50)
@@ -133,30 +139,70 @@ public static class Pro1PhysicalRumble
         byte[] result = new byte[8];
         for (int side = 0; side < 2; side++)
         {
+            double gain=side==0 ? profile.EffectiveLeft : profile.EffectiveRight;
             int offset = 2 + side * 16;
             ulong bits = 0; for (int i = 0; i < 5; i++) bits |= (ulong)report[offset+i] << (i*8);
-            double high = bits & 1023, low = (bits >> 20) & 1023;
-            // Cross-generation frequency controls are not calibrated physical Hz.
-            // Match the existing bounded proxy; native Pro1->Pro1 bypasses this.
-            double highAmp = ((bits >> 10) & 1023) / 453.0 * gain, lowAmp = ((bits >> 30) & 1023) / 453.0 * gain;
-            Encode(low, lowAmp, high, highAmp).CopyTo(result, side*4);
+            // Each amplitude must follow its own pitch even when the packing order changes.
+            ushort first = (ushort)(bits & 1023), second = (ushort)((bits >> 20) & 1023);
+            double a = ((bits >> 10) & 1023) / 453d, b = ((bits >> 30) & 1023) / 453d;
+            if (first > second) { (first, second)=(second, first); (a,b)=(b,a); }
+            var trim = side == 0 ? profile.LeftDetail : profile.RightDetail;
+            var amp = trim.Shape(a,b,gain);
+            Encode(Pro2RumbleFrequencyPolicy.ToHz(first),amp.Low,
+                   Pro2RumbleFrequencyPolicy.ToHz(second),amp.High).CopyTo(result, side*4);
         }
         return result;
     }
     public static byte[] ScaleNative(ReadOnlySpan<byte> native, double gain)
+        => ScaleNative(native,new RumbleGainProfile(gain));
+    public static byte[] ScaleNative(ReadOnlySpan<byte> native, RumbleGainProfile profile,
+        ReadOnlySpan<byte> decoded = default)
     {
         if (native.Length != 8) throw new ArgumentException("Expected eight Pro1 rumble bytes");
-        if (gain == 1) return native.ToArray();
-        byte[] result = new byte[8];
+        byte[] result = native.ToArray();
+        if (profile.IsUnity) return result;
         for(int side=0;side<2;side++)
         {
-            var tones=Switch1RumbleConverter.Decode(native.Slice(side*4,4));
-            byte[] encoded=Encode(tones.LowHz,tones.LowAmplitude/29000.0*gain,tones.HighHz,tones.HighAmplitude/29000.0*gain);
+            double gain=side==0 ? profile.EffectiveLeft : profile.EffectiveRight;
+            var trim = side==0 ? profile.LeftDetail : profile.RightDetail;
+            if(gain==1 && trim.IsUnity) continue;
+            ReadOnlySpan<byte> block=native.Slice(side*4,4);
+            uint word=BinaryPrimitives.ReadUInt32LittleEndian(block);
+            if((word>>30)!=1 || (word&0xfffff)==0 || (word&3)!=0)
+            {
+                // Delta and multi-sample words are not two absolute tone fields.
+                // The session's stateful decoder has already resolved them. At
+                // non-unity, approximate only this side by its last absolute
+                // sample. Never multiply opcode bits or replay a stale motor.
+                if(gain==0) Neutral.AsSpan(0,4).CopyTo(result.AsSpan(side*4));
+                else if((word>>30)!=0) ResolvedTone(decoded,side,gain,trim).CopyTo(result,side*4);
+                continue;
+            }
+            var tones=Switch1RumbleConverter.Decode(block);
+            var shaped=trim.Shape(tones.LowAmplitude/29000.0,tones.HighAmplitude/29000.0,gain);
+            byte[] encoded=Encode(tones.LowHz,shaped.Low,tones.HighHz,shaped.High);
             // Amplitude-only adjustment preserves native frequency bits.
             result[side*4]=native[side*4]; result[side*4+1]=(byte)((native[side*4+1]&1)|(encoded[1]&0xfe));
             result[side*4+2]=(byte)((native[side*4+2]&0x7f)|(encoded[2]&0x80)); result[side*4+3]=encoded[3];
         }
         return result;
+    }
+    private static byte[] ResolvedTone(ReadOnlySpan<byte> decoded, int side, double gain,HdRumbleSide trim)
+    {
+        int offset=1+side*16;
+        if(decoded.Length<33 || !Pro2NativeRumbleEncoder.IsKnownBlock(decoded[offset]))
+            throw new NotSupportedException("压缩震动命令缺少已解码样本");
+        offset+=1+5*(Pro2NativeRumbleEncoder.SampleCount(decoded[offset])-1);
+        ulong bits=0;
+        for(int i=0;i<5;i++) bits|=(ulong)decoded[offset+i]<<(8*i);
+        // Inverse of Switch1RumbleStream's resolved low/high 96-step pitches.
+        int lowCode=Math.Clamp(64+((int)(bits&1023)-385)/3,0,127);
+        int highCode=Math.Clamp(64+((int)((bits>>20)&1023)-481)/3,0,127)<<2;
+        var shaped=trim.Shape(((bits>>10)&1023)/1023d,((bits>>30)&1023)/1023d,gain);
+        int lowLevel=AmplitudeCode(shaped.Low);
+        int highLevel=AmplitudeCode(shaped.High);
+        return [(byte)highCode,(byte)((highCode>>8)|(highLevel<<1)),
+            (byte)(lowCode|((lowLevel&1)<<7)),(byte)(0x40+(lowLevel>>1))];
     }
     public static byte[] Encode(double lowHz, double lowAmplitude, double highHz, double highAmplitude)
     {
@@ -168,13 +214,13 @@ public static class Pro1PhysicalRumble
     private static int AmplitudeCode(double amplitude)
     {
         double target = Math.Clamp(double.IsFinite(amplitude) ? amplitude : 0,0,1)*29000;
-        int best = 0; double error = double.MaxValue;
-        for (int i = 0; i <= 100; i++)
+        int lo=0,hi=AmplitudeLevels.Length-1;
+        while(hi-lo>1)
         {
-            var value = Switch1RumbleConverter.Decode([0,(byte)(i<<1),0,0x40]).HighAmplitude;
-            double delta = Math.Abs(value-target); if (delta < error) { best = i; error = delta; }
+            int mid=(lo+hi)>>1;
+            if(AmplitudeLevels[mid]<target) lo=mid; else hi=mid;
         }
-        return best;
+        return target-AmplitudeLevels[lo] <= AmplitudeLevels[hi]-target ? lo : hi;
     }
 }
 

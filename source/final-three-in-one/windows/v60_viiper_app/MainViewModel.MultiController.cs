@@ -9,7 +9,7 @@ namespace Y700Switch2V60Viiper;
 
 public sealed partial class MainViewModel
 {
-    public string MultiControllerSummary => $"已连接 {pro2Slots.Count(s => s.ActiveInput.IsRunning)} / 4 · 休眠 {pro2Slots.Count(s => s.IsSleeping)} · 每只独立输入、震动与重连";
+    public string MultiControllerSummary => $"输入在线 {pro2Slots.Count(s => s.ActiveInput.IsRunning && !s.IsSleeping)} / 4 · 输出就绪 {pro2Slots.Count(s => s.VirtualDeviceRunning && s.Session?.OutputHealth.State==VirtualOutputState.Ready)} · 休眠 {pro2Slots.Count(s => s.IsSleeping)}";
     private ICommand? removeSlotCommand, optimizeSlotCommand, applySlotModeCommand;
     public ICommand ApplyPro2SlotModeCommand => applySlotModeCommand ??= new RelayCommand(parameter =>
         RunExclusiveAsync("应用单只手柄模式", async token =>
@@ -21,6 +21,16 @@ public sealed partial class MainViewModel
     private ViiperDeviceProfile RuntimeProfileForSlot(Pro2ControllerSlot slot) =>
         Pro2SlotModes.Profile(slot.SelectedMode, slot.Index, SelectedPushRateOption);
 
+    private void ReconcileSlotOutputs()
+    {
+        // A secondary slot can be the only active output. Removing it or failing
+        // a mode change must not leave a phantom "running" session on the home page.
+        bool any=session!=null || pro2Slots.Any(s=>s.VirtualDeviceRunning);
+        if(!any) SetActiveMode(null);
+        else if(pro2Slots[0].Session is { } primary) SetActiveMode(primary.Profile.Mode);
+        if(Running!=any) Running=any;
+    }
+
     private async Task ApplySlotModeAsync(Pro2ControllerSlot slot, CancellationToken token)
     {
         if(!slot.CanChangeConnection) { Status=slot.Status="此手柄正在读卡，请先取消或等待读取结束，再切换游戏输出。"; return; }
@@ -28,7 +38,7 @@ public sealed partial class MainViewModel
         if (!Running || !slot.Enabled || previewOnly)
         { slot.Status = "模式已保存；下次连接使用 " + Pro2SlotModes.FromMode(slot.SelectedMode).Label + "。"; return; }
         if (slot.VirtualDeviceRunning && slot.Session?.Profile.Mode == slot.SelectedMode)
-        { slot.Status = "当前已使用所选模式。"; return; }
+        { slot.LastConnectionError=""; slot.Status = "当前已使用所选模式。"; return; }
         await bleOperationGate.WaitAsync(token);
         try
         {
@@ -40,17 +50,17 @@ public sealed partial class MainViewModel
                 if (old != null) await old.DisposeAsync();
             }, (mode, ct) => StartSingleSlotSessionAsync(slot,
                 Pro2SlotModes.Profile(mode, slot.Index, SelectedPushRateOption), ct), token);
-            if (slot.Index == 1) SetActiveMode(slot.Session?.Profile.Mode ?? requested);
             slot.Status = result switch
             {
                 Pro2SlotModeChangeResult.Changed => "已切换为 " + Pro2SlotModes.FromMode(requested).Label + "；其他手柄保持运行。",
                 Pro2SlotModeChangeResult.RestoredPrevious => "新模式创建失败，已恢复原模式；其他手柄保持运行。",
-                _ => "本槽位输出未启动；BLE 和其他手柄保持，点击连接重试。"
+                _ => "此手柄的游戏输出未启动，请重新连接。其他手柄不受影响。"
             };
+            slot.LastConnectionError=result==Pro2SlotModeChangeResult.Changed ? "" : slot.Status;
             AppendLog("[SLOT_MODE_SWITCH] slot=" + slot.Index + " previous=" + previous + " requested=" + requested +
                 " actual=" + slot.Session?.Profile.Mode + " result=" + result + " physical_ble_reconnected=false peers_preserved=true");
         }
-        finally { bleOperationGate.Release(); }
+        finally { bleOperationGate.Release(); ReconcileSlotOutputs(); }
         if (HasPs5VirtualOutput) await ApplyDualSenseAudioGuardAsync(token);
         else StopBuiltInAudioGuard();
         slot.RefreshFromSource(); UpdateMultiSlotInputStatus(); RefreshCompactPresentation();
@@ -67,11 +77,18 @@ public sealed partial class MainViewModel
             slot.SleepStatus = "";
             slot.Enabled = false;
             var previous = slot.Session; slot.Session = null;
-            if (previous != null) await previous.DisposeAsync();
             slot.VirtualDeviceRunning = false;
+            attemptedSlotOutputs.TryRemove(slot.Index,out _);
+            slot.LastConnectionError="";
             slot.Status = "已移除；其他手柄保持连接。";
-            if (!HasPs5VirtualOutput) StopBuiltInAudioGuard();
-            UpdateMultiSlotInputStatus();
+            try { if (previous != null) await previous.DisposeAsync(); }
+            finally
+            {
+                ReconcileSlotOutputs();
+                if (!HasPs5VirtualOutput) StopBuiltInAudioGuard();
+                slot.RefreshFromSource();
+                UpdateMultiSlotInputStatus();
+            }
         }));
     public ICommand OptimizePro2SlotCommand => optimizeSlotCommand ??= new RelayCommand(parameter =>
         RunExclusiveAsync("优化单只手柄蓝牙", async token =>
@@ -94,8 +111,17 @@ public sealed partial class MainViewModel
             slot.PropertyChanged += (_, e) =>
             {
                 if(e.PropertyName==nameof(Pro2ControllerSlot.InputConfiguration)) OnInputConfigurationChanged(slot);
+                if(e.PropertyName==nameof(Pro2ControllerSlot.ReservedPhysicalId))
+                    ApplyDiscoveredControllers(discoveredControllers);
                 if(e.PropertyName==nameof(Pro2ControllerSlot.SelectedInputKind))
                 {
+                    if (slot.Index == 1)
+                    {
+                        // Restored configurations also change the input kind, without a settings write.
+                        OnPropertyChanged(nameof(PrimaryBleControlsVisible));
+                        NotifyRoute();
+                        NotifyHomeFlow();
+                    }
                     ApplyDiscoveredControllers(discoveredControllers);
                     if(slot.IsPhysicalInputSelected && !previewOnly) _=RefreshControllerDevicesAsync();
                 }
@@ -105,6 +131,8 @@ public sealed partial class MainViewModel
                 {
                     userSettings.SlotModeKeys = pro2Slots.Select(s => Pro2SlotModes.FromMode(s.SelectedMode).Key).ToArray();
                     if (slot.Index == 1) SelectMode(slot.SelectedMode);
+                    ApplySlotGain(slot, SlotOutputMode(slot));
+                    NotifyRoute();
                     SaveUserSettings("[SLOT_MODE_SELECT]");
                 }
                 if (e.PropertyName == nameof(Pro2ControllerSlot.IsSleeping))

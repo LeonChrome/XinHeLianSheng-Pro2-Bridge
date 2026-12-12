@@ -9,6 +9,7 @@ namespace Y700Switch2V60Viiper;
 public sealed partial class MainViewModel
 {
     private bool bluetoothOutput;
+    private bool returnToNativePro2;
     private ExperimentSession? wirelessOutput;
     private WirelessRelayRadio? selectedWirelessRadio;
     private string? lastWirelessRadio;
@@ -24,11 +25,16 @@ public sealed partial class MainViewModel
     public bool HasWirelessOutput=>wirelessOutput!=null;
     public ObservableCollection<WirelessRelayRadio> WirelessRadios {get;}=new();
     public IReadOnlyList<double> WirelessRates {get;}=new[]{133.0,250.0,1000.0/15};
-    public double SelectedWirelessRate {get;set;}=133;
+    private double selectedWirelessRate = 133;
+    public double SelectedWirelessRate
+    {
+        get => selectedWirelessRate;
+        set { if (WirelessRates.Contains(value) && value != selectedWirelessRate) { selectedWirelessRate = value; OnPropertyChanged(); NotifyRoute(); } }
+    }
     public WirelessRelayRadio? SelectedWirelessRadio
     {
         get=>selectedWirelessRadio;
-        set{selectedWirelessRadio=value;if(value!=null)lastWirelessRadio=value.InstanceId;OnPropertyChanged();OnPropertyChanged(nameof(WirelessOutputHint));OnPropertyChanged(nameof(WirelessRadioSummary));OnPropertyChanged(nameof(WirelessRadioDetails));OnPropertyChanged(nameof(CanSelectUpstreamSwitch));}
+        set{selectedWirelessRadio=value;if(value!=null)lastWirelessRadio=value.InstanceId;OnPropertyChanged();OnPropertyChanged(nameof(WirelessOutputHint));OnPropertyChanged(nameof(WirelessRadioSummary));OnPropertyChanged(nameof(WirelessRadioDetails));OnPropertyChanged(nameof(CanSelectUpstreamSwitch));NotifyRoute();}
     }
     public string WirelessRadioSummary=>selectedWirelessRadio is {} radio?radio.ChipLabel+" · "+radio.Service+" · "+radio.StateLabel+"。"+
         (UpstreamSelected?radio.SwitchHint:IsPro1Selected&&!radio.Ready?"Pro1 需要已就绪的发射器。":radio.SelectionHint):
@@ -44,9 +50,14 @@ public sealed partial class MainViewModel
     public bool UseUpstreamSwitch
     {
         get=>useUpstreamSwitch;
-        set{useUpstreamSwitch=value;OnPropertyChanged();OnPropertyChanged(nameof(WirelessRadioSummary));OnPropertyChanged(nameof(WirelessOutputHint));}
+        set{useUpstreamSwitch=value;OnPropertyChanged();NotifyRoute();OnPropertyChanged(nameof(WirelessRadioSummary));OnPropertyChanged(nameof(WirelessOutputHint));}
     }
-    public bool UseSwitchPairingCompatibility {get;set;}
+    private bool useSwitchPairingCompatibility;
+    public bool UseSwitchPairingCompatibility
+    {
+        get => useSwitchPairingCompatibility;
+        set { useSwitchPairingCompatibility = value; OnPropertyChanged(); NotifyRoute(); }
+    }
     public bool SwitchPairingConfirmationPending=>bluetoothOutput&&
         wirelessOutput is { RadioFinished:false, PairingConfirmationPending:true };
     public bool ShowUnifiedConnect=>!SwitchPairingConfirmationPending;
@@ -55,7 +66,7 @@ public sealed partial class MainViewModel
         { DeferSwitchPairing:true, RadioStarted:true, RadioFinished:false, ReceiverConnected:false, ReceiverRecovering:false };
 
     public string UnifiedConnectionTitle=>SwitchPairingConfirmationPending?"已收到 Switch 配对请求":
-        bluetoothOutput?wirelessOutput?.State??"选择手柄身份与蓝牙适配器，连接后转发":BleConnectionTitle;
+        bluetoothOutput?wirelessOutput?.State??"选择手柄与蓝牙发射器":BleConnectionTitle;
     public string UnifiedConnectionHint=>SwitchPairingConfirmationPending
         ?"请在 18 秒内用 Switch 触屏或另一只已连接的手柄退出“更改握法／顺序”，然后点击下方确认按钮。"
         :WaitingForSwitchPairing?"在 Switch 的“手柄 → 更改握法／顺序”中发起配对，出现确认按钮时按提示操作。"
@@ -70,7 +81,9 @@ public sealed partial class MainViewModel
     public string UnifiedConnectText=>bluetoothOutput?(wirelessOutput==null?"连接并转发":"应用选择 / 重新转发"):CompactConnectText;
     public bool UnifiedCanConnect=>bluetoothOutput?!Busy:CompactCanConnect;
     public bool UnifiedCanStop=>!Busy&&(wirelessOutput!=null||CompactCanStop);
-    public string WirelessInputSummary=>wirelessOutput?.Summary??"";
+    public string WirelessInputSummary => wirelessOutput is { } engine
+        ? $"输入 {compactInputRate} Hz · 反馈已入队 {engine.AcceptedFeedback:N0} 次 · 拒绝 {engine.RejectedFeedback:N0} 次"
+        : "";
     public string WirelessNfcStatus=>wirelessOutput switch
     {
         {UseUpstreamSwitch:true,RadioFinished:true}=>"转发已结束。",
@@ -83,9 +96,24 @@ public sealed partial class MainViewModel
     {
         bool next=parameter?.ToString()=="bluetooth";if(next==bluetoothOutput)return;
         if(pro2Slots.Any(controller=>!controller.CanChangeConnection))throw new IOException("请先完成或取消 NFC 读取。");
-        if(!previewOnly)await StopAsync();bluetoothOutput=next;
-        if(next&&pro2Slots[0].SelectedMode==ViiperVirtualMode.Pro2)SelectMode(ViiperVirtualMode.Pro1);
+        if (!previewOnly && (next || HasWirelessOutput)) await StopAsync();
+        bluetoothOutput=next;
+        if (next)
+        {
+            returnToNativePro2 = pro2Slots[0].SelectedMode == ViiperVirtualMode.Pro2;
+            if (returnToNativePro2) SelectMode(ViiperVirtualMode.Pro1);
+        }
+        else
+        {
+            if (returnToNativePro2 && pro2Slots[0].SelectedMode == ViiperVirtualMode.Pro1) SelectMode(ViiperVirtualMode.Pro2);
+            returnToNativePro2 = false;
+        }
+        RefreshBleCompatibilityPresentation();
+        RefreshConnectionDiagnosis();
+        RefreshLowRateDiagnosis();
+        ResetCompactTelemetrySample();
         if(next)await RefreshWirelessRadiosAsync();
+        RefreshCompactTelemetry();
         Status=next?"选择发射适配器和身份后，点击连接并转发。":"已切回本机游玩。";
         RefreshWirelessPresentation();
     },allowWirelessOperation:true));
@@ -111,11 +139,23 @@ public sealed partial class MainViewModel
         await wirelessOutput.RemoveTagAsync(token);
         wirelessNfcStatus="已移除标签。";OnPropertyChanged(nameof(WirelessNfcStatus));
     },allowWirelessOperation:true));
+    private int radioScan;
     public async Task RefreshWirelessRadiosAsync()
     {
         if(previewOnly)return;
-        var found=await Task.Run(WirelessRelayEnvironment.EnumerateRadios);
-        ApplyWirelessRadioSnapshot(found);
+        int scan = Interlocked.Increment(ref radioScan);
+        try
+        {
+            var found = await Task.Run(WirelessRelayEnvironment.EnumerateRadios);
+            if (!shuttingDown && IsBluetoothOutput && scan == Volatile.Read(ref radioScan))
+                ApplyWirelessRadioSnapshot(found);
+        }
+        catch (Exception e)
+        {
+            if (scan != Volatile.Read(ref radioScan) || shuttingDown || !IsBluetoothOutput) return;
+            Status = "无法刷新蓝牙适配器：" + FirstLine(e.Message);
+            AppendLog("[RADIO_DISCOVERY] " + e);
+        }
     }
     private void ApplyWirelessRadioSnapshot(IReadOnlyList<WirelessRelayRadio> found)
     {
@@ -127,13 +167,15 @@ public sealed partial class MainViewModel
         if(previewOnly){Status="界面预览不连接设备。";return;}
         if(!WirelessRelayRuntime.IsAvailable)throw new IOException("此构建没有无线转发组件。");
         var choice=SelectedWirelessRadio??throw new IOException("请选择蓝牙发射适配器。多个适配器时不会自动替你选择。");
-        var radios=WirelessRelayEnvironment.EnumerateRadios();
+        var requested = CurrentRelayChoice;
+        Interlocked.Increment(ref radioScan);
+        var radios=await Task.Run(WirelessRelayEnvironment.EnumerateRadios,token);
         ApplyWirelessRadioSnapshot(radios);
         var selected=radios.SingleOrDefault(r=>r.InstanceId.Equals(choice.InstanceId,StringComparison.OrdinalIgnoreCase))??throw new IOException("所选蓝牙适配器已离线，请刷新后重新选择。");
         if(pro2Slots.Any(controller=>!controller.CanChangeConnection))throw new IOException("请先完成或取消 NFC 读取。");
-        var slot=pro2Slots[0];var kind=slot.SelectedInputKind;
-        var mode=WirelessPadModes.FromVirtual(slot.SelectedMode);
-        bool upstreamSwitch=UpstreamSelected;
+        var slot=pro2Slots[0];var kind=requested.Input.Kind;
+        var mode=WirelessPadModes.FromVirtual(requested.Mode);
+        bool upstreamSwitch=requested.Switch;
         bool useExistingWinUsb=mode==WirelessPadMode.Pro1&&!upstreamSwitch;
         if(useExistingWinUsb&&!selected.Ready)
             throw new IOException("Pro1 外发需要已就绪的 WinUSB 适配器。请选择列表中显示“发射模式 · 就绪”的设备。");
@@ -142,22 +184,27 @@ public sealed partial class MainViewModel
             throw new IOException(upstreamSwitch?selected.SwitchHint:"所选适配器："+selected.StateLabel+"。"+selected.SelectionHint);
         var hid=slot.SelectedPhysicalDevice;
         bool wirelessInput=kind is ControllerInputKind.Pro2Ble or ControllerInputKind.Pro1Bluetooth;
-        if(wirelessInput&&!radios.Any(r=>!r.InstanceId.Equals(selected.InstanceId,StringComparison.OrdinalIgnoreCase)&&r.SystemBluetoothReady))
+        if(MissingReceiver(kind, selected, radios))
             throw new IOException("无线输入需要另一只系统蓝牙接收手柄。可改用 USB 输入，或保留另一只 Windows 蓝牙适配器。");
         string runtime=await Task.Run(()=>WirelessRelayRuntime.EnsureExtracted(),token);
+        token.ThrowIfCancellationRequested();
+        if(requested != CurrentRelayChoice) throw new IOException("连接选择已变化，请确认后重试。");
+        if (kind != ControllerInputKind.Pro2Ble && hid == null) throw new IOException("请选择要连接的实体手柄。");
         await StopAsync();
         foreach(var controller in pro2Slots){await DisconnectPro2SlotAsync(controller,token);controller.PhysicalInput=null;controller.RefreshFromSource();}
         wirelessNfcStatus="";
-        WirelessRelayModeActive=true;
+        token.ThrowIfCancellationRequested();
         wirelessLastLog=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PRO2WirelessReceiverControlBoard","wireless_relay_logs",DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         var engine=new ExperimentSession(wirelessLastLog,AppendLog,runtime,integrated:true)
         {
-            RumbleGain=rumbleMultiplier,
+            RumbleProfile=GainFor(requested.Mode),
             UseUpstreamSwitch=upstreamSwitch,
-            DeferSwitchPairing=mode==WirelessPadMode.Pro1&&!upstreamSwitch&&UseSwitchPairingCompatibility
+            DeferSwitchPairing=requested.Deferred
         };
+        activeRelay=requested;
         wirelessOutput=engine;
-        var face=new FaceButtonMapper();var rear=new RearButtonMapper();ViiperVirtualMode mappedMode=slot.SelectedMode;
+        WirelessRelayModeActive=true;
+        var face=new FaceButtonMapper();var rear=new RearButtonMapper();ViiperVirtualMode mappedMode=requested.Mode;
         Interlocked.Exchange(ref wirelessRearCancelRequested,0);long previousInputTicks=0;
         engine.TransformInput=(state,ticks)=>
         {
@@ -167,7 +214,8 @@ public sealed partial class MainViewModel
             if(previousInputTicks>0&&ticks>previousInputTicks&&System.Diagnostics.Stopwatch.GetElapsedTime(previousInputTicks,ticks).TotalMilliseconds>100)
                 rear.TryHandleInputGap(System.Diagnostics.Stopwatch.GetElapsedTime(previousInputTicks,ticks),out _);
             previousInputTicks=ticks;
-            return rear.Apply(face.Apply(state,userSettings.FaceButtons.ForMode(mappedMode)),mappedMode,userSettings.RearButtons,ticks);
+            var bindings = Volatile.Read(ref relayBindings);
+            return face.ApplyWithRear(state,mappedMode,bindings.Keys.ForMode(mappedMode),rear,bindings.Extra,ticks);
         };
         try
         {
@@ -180,8 +228,9 @@ public sealed partial class MainViewModel
                 if(hid==null)throw new IOException("请选择要连接的实体手柄。");
                 await engine.ConnectUsbAsync(hid,token);
             }
+            engine.ApplyDeadzones(userSettings.StickDeadzones);
             if(!wirelessInput&&prepare)selected=await engine.PrepareRadioAsync(selected,token,continuous:true);
-            double reportRate=mode==WirelessPadMode.Pro1 ? 60 : SelectedWirelessRate;
+            double reportRate=requested.Cap;
             await engine.StartRadioAsync(selected,Path.Combine(runtime,"pro2-wireless-pro1-radio.exe"),Path.Combine(runtime,"firmware"),0,token,reportRate,mode);
             Status=engine.DeferSwitchPairing?"请打开 Switch 的“更改握法／顺序”，等待配对请求。"
                 :"正在转发为 "+WirelessPadModes.Label(mode)+"；接收端实测性能尚待验证。";
@@ -199,7 +248,7 @@ public sealed partial class MainViewModel
         if(engine!=null)
         {
             try{await engine.DisposeAsync();}
-            finally{wirelessOutput=null;wirelessNfcStatus="";WirelessRelayModeActive=false;RefreshWirelessPresentation();}
+            finally{wirelessOutput=null;activeRelay=null;wirelessNfcStatus="";WirelessRelayModeActive=false;RefreshWirelessPresentation();}
         }
     }
     public Task LoadWirelessTagAsync(string path)=>RunExclusiveAsync("载入只读标签",async token=>
@@ -217,16 +266,32 @@ public sealed partial class MainViewModel
     }
     private void RefreshWirelessTelemetry()
     {
-        if(wirelessOutput!=null)wirelessOutput.RumbleGain=rumbleMultiplier;
-        var state=wirelessOutput?.LatestState??GamepadState.Neutral();bool live=wirelessOutput?.UsbConnected==true;
-        compactInputRate=live?wirelessOutput!.InputHz.ToString("0.0"):"—";
-        compactBatteryVisual=BatteryVisual.Create(state,live,state.BatteryLevel!=GamepadState.BatteryUnknown,live,"实体输入");
+        var source = wirelessOutput?.LiveInput;
+        var state = GamepadState.Neutral();
+        var age = TimeSpan.MaxValue;
+        bool live = source != null && source.TryGetLatest(out state, out age) && age.TotalMilliseconds is >= 0 and < 500;
+        if (!live) state = GamepadState.Neutral();
+        compactInputRate = live ? wirelessOutput!.InputHz.ToString("0.0") : "—";
+        compactParsedRate = live ? compactInputRate + " Hz" : "—";
+        compactRawRate = "—";
+        compactInputAge = live ? age.TotalMilliseconds.ToString("0") + " ms" : "—";
+        compactBatteryVisual = BatteryVisual.Create(state,live,state.BatteryLevel!=GamepadState.BatteryUnknown,live,"实体输入");
+        if (live && source is NintendoPhysicalInputSource { Device.IsPro1: true } && state.BatteryPercent != GamepadState.BatteryUnknown)
+        {
+            var visual = state.Clone();
+            visual.BatteryLevel = (byte)Math.Round(state.BatteryPercent * .09);
+            compactBatteryVisual = BatteryVisual.Create(visual,true,true,true,"Pro1 原生档位") with { Level=state.BatteryLevel+" / 4" };
+        }
         compactBattery=Pro2BatteryStatus.Display(state,live);
-        foreach(string property in new[]{nameof(CompactInputRate),nameof(CompactBatteryVisual),nameof(CompactBattery),nameof(CompactFirmware),nameof(CompactHeadset),nameof(BleStabilitySummary),nameof(PrimaryInputLabel)})OnPropertyChanged(property);
+        foreach(string property in new[]{nameof(CompactInputRate),nameof(CompactRawRate),nameof(CompactParsedRate),nameof(CompactInputAge),
+            nameof(CompactBatteryVisual),nameof(CompactBattery),nameof(CompactBatteryHint),nameof(CompactFirmware),nameof(CompactFirmwareHint),
+            nameof(CompactHeadset),nameof(BleStabilitySummary),nameof(PrimaryInputLabel),nameof(CompactHapticSource),nameof(CompactActualMode),nameof(WirelessInputSummary)})OnPropertyChanged(property);
     }
     private void RefreshWirelessPresentation()
     {
+        NotifyHomeFlow();
         foreach(string property in new[]{nameof(IsBluetoothOutput),nameof(IsLocalOutput),nameof(Ps5ModeHint),nameof(CanUseLocalTools),nameof(CanUseNativePro2Output),nameof(HasWirelessOutput),nameof(UnifiedConnectionTitle),nameof(UnifiedConnectionHint),nameof(UnifiedStateText),nameof(UnifiedFooterText),nameof(UnifiedConnectText),nameof(UnifiedCanConnect),nameof(UnifiedCanStop),nameof(WirelessOutputHint),nameof(WirelessRadioSummary),nameof(WirelessRadioDetails),nameof(WirelessInputSummary),nameof(WirelessNfcStatus),nameof(CanReadWirelessNfc),nameof(CanUseWirelessNfc),nameof(CanOperate)})OnPropertyChanged(property);
+        NotifyRoute();
         OnPropertyChanged(nameof(SwitchPairingConfirmationPending));
         OnPropertyChanged(nameof(ShowUnifiedConnect));
         OnPropertyChanged(nameof(CanConfirmSwitchPairing));

@@ -49,16 +49,18 @@ public sealed partial class MainViewModel
         "FD2 / Parsed 是实体 BLE 输入；USBIP 状态用于检查虚拟手柄，两者分开判断。\n" +
         VirtualOutputDiagnosticText + deviceEventEvidence + Environment.NewLine +
         "当前手柄与游戏输出（缓存状态，无额外 GATT 查询）" + Environment.NewLine +
-        inputSource.GetLinkDiagnosticText() + "Raw / FD2 / Parsed：" + CompactRawRate + " / " +
-        CompactInputRate + " Hz / " + CompactParsedRate + "（界面短窗）" + Environment.NewLine +
+        (IsBluetoothOutput ? "蓝牙转发 · " + UnifiedStateText + "\n" + OutputRouteText + "\n" + WirelessInputSummary + "\n接收端速率未测。"
+            : PrimaryPhysical != null ? PrimaryInputLabel + " · 解析 " + CompactParsedRate
+            : inputSource.GetLinkDiagnosticText() + "Raw / FD2 / Parsed：" + CompactRawRate + " / " +
+                CompactInputRate + " Hz / " + CompactParsedRate + "（界面短窗）") + Environment.NewLine +
         "最新输入年龄：" + CompactInputAge + Environment.NewLine + "手柄固件：" + CompactFirmware +
         " / " + CompactFirmwareHint + Environment.NewLine + "游戏输出：" +
-        (Running ? CompactActualMode : "未启动；BLE 连接不等于游戏手柄已经创建") + Environment.NewLine +
-        "电量更新：" + inputSource.RuntimeBatteryRefreshStatus + Environment.NewLine +
+        (IsBluetoothOutput ? UnifiedStateText : Running ? CompactActualMode : "未启动；BLE 连接不等于游戏手柄已经创建") + Environment.NewLine +
+        "电量更新：" + (IsBluetoothOutput || PrimaryPhysical != null ? CompactBatteryVisual.Caption : inputSource.RuntimeBatteryRefreshStatus) + Environment.NewLine +
         ((session ?? pro2Slots[0].Session)?.NativeHidDiagnostic is { Length: > 0 } nativeHid
             ? Environment.NewLine + nativeHid + Environment.NewLine : "") +
-        Environment.NewLine + inputSource.ProtocolDiagnosticText +
-        Environment.NewLine + inputSource.GetAdaptiveDiagnosticText(includeHistory: !previewOnly) +
+        (IsBluetoothOutput || PrimaryPhysical != null ? "" : Environment.NewLine + inputSource.ProtocolDiagnosticText +
+        Environment.NewLine + inputSource.GetAdaptiveDiagnosticText(includeHistory: !previewOnly)) +
         (bluetoothRestartDiagnostic.Length > 0 ? "\n蓝牙适配器重启记录\n" + bluetoothRestartDiagnostic + "\n" : "") +
         (win10ConfigurationHistoryText.Length > 0 ? "\n" + win10ConfigurationHistoryText + "\n" : "") +
         (win10ConfigurationAttemptText.Length > 0 ? "\nWin10 本次程序配置操作记录\n" + win10ConfigurationAttemptText : "") +

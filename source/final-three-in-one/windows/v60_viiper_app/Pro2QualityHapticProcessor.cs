@@ -99,10 +99,10 @@ public sealed class Pro2QualityHapticProcessor
         }
         active = true;
         int frequencyClamps =
-            (la != 0 && Pro2RumbleFrequencyPolicy.WouldClamp(lBands.LowFrequency, 70, 511) ? 1 : 0) +
-            (lh != 0 && Pro2RumbleFrequencyPolicy.WouldClamp(lBands.HighFrequency, 70, 511) ? 1 : 0) +
-            (ra != 0 && Pro2RumbleFrequencyPolicy.WouldClamp(rBands.LowFrequency, 70, 511) ? 1 : 0) +
-            (rh != 0 && Pro2RumbleFrequencyPolicy.WouldClamp(rBands.HighFrequency, 70, 511) ? 1 : 0);
+            (la != 0 && Pro2RumbleFrequencyPolicy.WouldClamp(lBands.LowFrequency, 70, 550) ? 1 : 0) +
+            (lh != 0 && Pro2RumbleFrequencyPolicy.WouldClamp(lBands.HighFrequency, 70, 550) ? 1 : 0) +
+            (ra != 0 && Pro2RumbleFrequencyPolicy.WouldClamp(rBands.LowFrequency, 70, 550) ? 1 : 0) +
+            (rh != 0 && Pro2RumbleFrequencyPolicy.WouldClamp(rBands.HighFrequency, 70, 550) ? 1 : 0);
         packet = Pro2OutputPacketMapper.BuildRaw02Packet(
             Frequency(lBands.LowFrequency), la, Frequency(lBands.HighFrequency), lh,
             Frequency(rBands.LowFrequency), ra, Frequency(rBands.HighFrequency), rh,
@@ -111,9 +111,8 @@ public sealed class Pro2QualityHapticProcessor
     }
 
     private static string F(double value) => value.ToString("F2", CultureInfo.InvariantCulture);
-    // A measured-Hz to physical oscillator-control calibration is not available.
-    // Keep the bounded legacy proxy explicit rather than labelling it lossless.
-    private static ushort Frequency(double value) => Pro2RumbleFrequencyPolicy.FromEstimatedHz(value, 70, 511);
+    // The analyzed peaks are in Hz. Convert only at the final packet boundary.
+    private static ushort Frequency(double value) => Pro2RumbleFrequencyPolicy.FromEstimatedHz(value, 70, 550);
     private static ushort Amplitude(double rms) => rms < 48 ? (ushort)0 :
         (ushort)Math.Clamp(Math.Round(rms / 32768.0 * MaxAmplitude), 0, MaxAmplitude);
 
@@ -178,7 +177,7 @@ public sealed class Pro2QualityHapticProcessor
                 if (!IsPeak(power, bin) || PeakHz(power, bin, n) < 70 || PeakHz(power, bin, n) > 550) continue;
                 if (first < 0 || power[bin] > power[first]) first = bin;
             }
-            if (first < 0) return new(0x112, 0, 0x187, 0, 0, 0);
+            if (first < 0) return new(160, 0, 320, 0, 0, 0);
             double firstHz = PeakHz(power, first, n);
             for (int bin = 1; bin < lastBin; bin++)
             {
@@ -206,8 +205,8 @@ public sealed class Pro2QualityHapticProcessor
             double residual = total > 0 ? Math.Clamp(1 - (firstPower + secondPower) / total, 0, 1) : 0;
             if (second < 0)
                 return firstHz < 250
-                    ? new(firstHz, firstRms, 0x187, 0, 1, residual)
-                    : new(0x112, 0, firstHz, firstRms, 1, residual);
+                    ? new(firstHz, firstRms, 320, 0, 1, residual)
+                    : new(160, 0, firstHz, firstRms, 1, residual);
             return firstHz < secondHz
                 ? new(firstHz, firstRms, secondHz, secondRms, 2, residual)
                 : new(secondHz, secondRms, firstHz, firstRms, 2, residual);

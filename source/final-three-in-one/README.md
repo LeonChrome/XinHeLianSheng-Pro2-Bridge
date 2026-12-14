@@ -1,5 +1,7 @@
 # PRO2 手柄助手 4.4.0 · 源码与构建
 
+[English](README.en.md)
+
 主程序：`windows/v60_viiper_app`。原生外发后端：`experiments/windows-wireless-pro1/native`。虚拟设备后端及其修改源码：`tools/viiper/haptic-src`。离线检查：`tools/tests/pure_software_core_test`。均沿用现有项目结构。
 
 ## 获取源码

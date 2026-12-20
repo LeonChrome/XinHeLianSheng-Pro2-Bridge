@@ -40,10 +40,9 @@ public static class ControllerEnumerationDiagnostics
     private static readonly Regex CollectionRegex =
         new(@"COL(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private static readonly string[] TargetTokens =
+    private static readonly ViiperDeviceProfile[] ManagedProfiles =
     [
-        "054c", "0ce6", "0df2", "057e", "2069", "2009", "045e", "028e",
-        "dualsense", "wireless controller", "nintendo", "xbox", "if_hid"
+        ViiperDeviceProfile.Pro1, ViiperDeviceProfile.Pro2, ViiperDeviceProfile.Xbox, ViiperDeviceProfile.DualSenseLike
     ];
 
     public static async Task<IReadOnlyList<string>> DumpAsync(
@@ -71,11 +70,14 @@ public static class ControllerEnumerationDiagnostics
             "[CLEANUP] begin scope=local_viiper_buses_and_matching_usbip_ports order=usbip_detach_then_viiper_remove"
         };
 
-        // Keep the server-side device alive until Windows has processed the USB unplug.
-        // Removing the VIIPER device first turns the unplug into an abrupt HID read failure,
-        // which can leave a stale SDL controller slot inside a long-running Steam process.
-        await AppendUsbipDetachAsync(lines, cancellationToken);
-        await Task.Delay(250, cancellationToken);
+        if (!IsLoopbackHost(client.Host))
+        {
+            lines.Add("[CLEANUP] skipped=not_local");
+            return lines;
+        }
+        // Looking for VID/PID substrings in the full USBIP port dump can
+        // disconnect another app's or a remote machine's exported device.
+        // Enumerate only exports from the caller's own local VIIPER instance.
 
         try
         {
@@ -87,22 +89,28 @@ public static class ControllerEnumerationDiagnostics
                 {
                     IReadOnlyList<ViiperDevice> devices =
                         await client.BusDevicesAsync(bus, cancellationToken);
+                    if (devices.Any(device => device.BusId != bus || string.IsNullOrWhiteSpace(device.DevId) ||
+                        !ManagedProfiles.Any(profile => profile.MatchesIdentity(device))))
+                    {
+                        lines.Add("[CLEANUP_VIIPER] bus=" + bus + " skipped=unrecognized_device");
+                        continue;
+                    }
                     foreach (ViiperDevice device in devices)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        lines.AddRange(await DetachViiperDeviceAsync(device, client.Host, client.Port, cancellationToken));
                         lines.Add("[CLEANUP_VIIPER] remove_device bus=" + bus +
                                   " dev=" + device.DevId +
                                   " type=" + device.Type +
                                   " vid=" + device.Vid +
                                   " pid=" + device.Pid);
-                        if (!string.IsNullOrWhiteSpace(device.DevId))
-                        {
-                            await client.RemoveDeviceAsync(bus, device.DevId, cancellationToken);
-                        }
+                        await client.RemoveDeviceAsync(bus, device.DevId, cancellationToken);
                     }
 
                     await client.RemoveBusAsync(bus, cancellationToken);
                     lines.Add("[CLEANUP_VIIPER] removed_bus=" + bus);
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     lines.Add("[CLEANUP_VIIPER] bus=" + bus +
@@ -110,6 +118,7 @@ public static class ControllerEnumerationDiagnostics
                 }
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             lines.Add("[CLEANUP_VIIPER] skipped=" + OneLine(ex.Message));
@@ -384,49 +393,6 @@ public static class ControllerEnumerationDiagnostics
         }
     }
 
-    private static async Task AppendUsbipDetachAsync(
-        List<string> lines,
-        CancellationToken cancellationToken)
-    {
-        UsbipRuntime? runtime = UsbipRuntimeLocator.Find();
-        if (runtime == null)
-        {
-            lines.Add("[USBIP_DETACH] skipped=usbip.exe_not_found");
-            return;
-        }
-
-        ProcessResult portResult = await RunProcessAsync(
-            runtime.ExePath,
-            ["port"],
-            runtime.DirectoryPath,
-            TimeSpan.FromSeconds(6),
-            cancellationToken);
-        if (portResult.ExitCode != 0)
-        {
-            lines.Add("[USBIP_DETACH] skipped=port_dump_failed exit=" +
-                      portResult.ExitCode + " output=" + OneLine(portResult.CombinedOutput));
-            return;
-        }
-
-        int[] matchingPorts = MatchingUsbipPorts(portResult.CombinedOutput).Distinct().ToArray();
-        foreach (int port in matchingPorts)
-        {
-            ProcessResult detach = await RunProcessAsync(
-                runtime.ExePath,
-                ["detach", "-p", port.ToString()],
-                runtime.DirectoryPath,
-                TimeSpan.FromSeconds(8),
-                cancellationToken);
-            lines.Add("[USBIP_DETACH] port=" + port +
-                      " exit=" + detach.ExitCode +
-                      " output=" + OneLine(detach.CombinedOutput));
-        }
-
-        if (matchingPorts.Length > 0)
-        {
-            await Task.Delay(250, cancellationToken);
-        }
-    }
 
     private static async Task AppendPnpDumpAsync(
         List<string> lines,
@@ -514,13 +480,17 @@ $items | ConvertTo-Json -Depth 5 -Compress
         uint busId,
         string devId)
     {
-        string endpointPattern = Regex.Escape(":" + usbServerPort + "/" + busId + "-" + devId) + @"(?=$|[\s/])";
+        if (usbServerPort is < 1 or > 65535 || string.IsNullOrWhiteSpace(devId)) return [];
+        // Remote imports can have the exact same server port and bus/device.
+        // Match a complete loopback endpoint, never just a ":port/" substring.
+        string local = @"(?:^|[\s>])(?:usbip://)?(?:127\.0\.0\.1|localhost|\[::1\]|::1):" + usbServerPort + "/";
+        string endpointPattern = local + Regex.Escape(busId + "-" + devId) + @"(?=$|[\s/])";
         string remoteBusDevPattern = @"remote\s+bus/dev\s+0*" + busId + @"/0*" +
                                      Regex.Escape(devId) + @"(?:\D|$)";
         return ParseUsbipPortBlocks(output)
             .Where(block =>
                 Regex.IsMatch(block.Text, endpointPattern, RegexOptions.IgnoreCase) ||
-                (block.Text.Contains(":" + usbServerPort + "/", StringComparison.OrdinalIgnoreCase) &&
+                (Regex.IsMatch(block.Text, local, RegexOptions.IgnoreCase) &&
                  Regex.IsMatch(block.Text, remoteBusDevPattern, RegexOptions.IgnoreCase)))
             .Select(block => block.Port)
             .ToArray();
@@ -532,13 +502,6 @@ $items | ConvertTo-Json -Depth 5 -Compress
         return distinctPorts.Length == 1 ? Array.Empty<int>() : distinctPorts;
     }
 
-    private static IEnumerable<int> MatchingUsbipPorts(string output)
-    {
-        return ParseUsbipPortBlocks(output)
-            .Where(block => TargetTokens.Any(
-                token => block.Text.Contains(token, StringComparison.OrdinalIgnoreCase)))
-            .Select(block => block.Port);
-    }
 
     private static IReadOnlyList<UsbipPortBlock> ParseUsbipPortBlocks(string output)
     {
@@ -636,7 +599,7 @@ $items | ConvertTo-Json -Depth 5 -Compress
         return lastCount;
     }
 
-    private static int DeriveUsbPort(int apiPort) => apiPort == 3242 ? 3241 : apiPort == 1 ? 2 : apiPort - 1;
+    private static int DeriveUsbPort(int apiPort) => LocalConnectionPreflight.DeriveUsbPort(apiPort);
 
     private static bool IsLoopbackHost(string host)
     {

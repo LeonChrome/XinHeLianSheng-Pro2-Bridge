@@ -81,7 +81,7 @@ public sealed partial class MainViewModel
         SaveUserSettings("[INPUT_CONFIGURATION]");
         OnPropertyChanged(nameof(PrimaryBleControlsVisible)); RefreshCompactPresentation();
     }
-    public Task InitializeControllerChoicesAsync() => pro2Slots.Any(s=>s.IsPhysicalInputSelected) ? RefreshControllerDevicesAsync() : Task.CompletedTask;
+    public Task InitializeControllerChoicesAsync() => (!FirstSetup || discoveryOffered && !DiscoveryOpen) && pro2Slots.Any(s=>s.IsPhysicalInputSelected) ? RefreshControllerDevicesAsync() : Task.CompletedTask;
     private async Task ConnectEnabledControllerSlotsAsync(CancellationToken token)
     {
         foreach(var slot in pro2Slots.Where(s=>s.Enabled))

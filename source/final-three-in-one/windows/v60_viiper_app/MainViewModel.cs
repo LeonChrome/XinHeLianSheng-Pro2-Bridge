@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -99,6 +98,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         sessionLog = new SessionLogWriter(previewOnly
             ? Path.Combine(Path.GetTempPath(), "PRO2-ui-smoke-logs") : null);
         userSettings = previewOnly ? new V60UserSettings() : V60UserSettings.Load();
+        noSavedControllerAtLaunch = !ControllerDiscovery.HasMatch(userSettings.SlotInputs, userSettings.LastConnectedPro2Addresses);
         userSettings.InitializePresets();
         InitializeRearButtonSettings();
         InitializeFaceMapping();
@@ -119,11 +119,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         StartViiperServerCommand = new RelayCommand(_ => RunExclusiveAsync("启动本地 VIIPER", StartLocalViiperServerAsync));
         ScanPro2InputCommand = new RelayCommand(_ => RunExclusiveAsync("扫描 Pro2 BLE", ScanPro2InputAsync));
         ConnectPro2InputCommand = new RelayCommand(_ => RunExclusiveAsync("进入游戏", token =>
-        {
-            if (IsBluetoothOutput) return StartWirelessOutputCoreAsync(token);
-            manualReconnectTarget = null;
-            return ConnectConfiguredSlotAsync(pro2Slots[0],token);
-        }, allowWirelessOperation: IsBluetoothOutput));
+            IsBluetoothOutput ? StartWirelessOutputCoreAsync(token) : ConnectLocalSelectionAsync(token),
+            allowWirelessOperation: IsBluetoothOutput));
         DisconnectPro2InputCommand = new RelayCommand(_ => RunExclusiveAsync("断开 Pro2 BLE", DisconnectPro2InputAsync));
         CalibrateSourceGyroCommand = new RelayCommand(_ => RunExclusiveAsync("校准真实 Pro2 陀螺仪", CalibrateSourceGyroAsync));
         FixAudioDefaultsCommand = new RelayCommand(_ => RunExclusiveAsync("修复音频默认设备", FixAudioDefaultsAsync));
@@ -967,10 +964,16 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     private async Task<string> PingCoreAsync(int apiPort, CancellationToken cancellationToken)
     {
         var client = new ViiperProtocolClient(Host, apiPort);
-        return await client.PingAsync(cancellationToken);
+        string result = await client.PingAsync(cancellationToken);
+        if (!LocalConnectionPreflight.IsViiperPing(result))
+            throw new IOException($"端口 {apiPort} 未返回 VIIPER 标识。请检查地址和端口后重试。");
+        return result;
     }
 
-    private async Task StartLocalViiperServerAsync(CancellationToken cancellationToken)
+    private Task StartLocalViiperServerAsync(CancellationToken cancellationToken) =>
+        StartLocalViiperServerAsync(cancellationToken, null);
+
+    private async Task StartLocalViiperServerAsync(CancellationToken cancellationToken, UsbipRuntime? verifiedClient)
     {
         int requestedApiPort = ParsePort();
         if (!IsLoopbackHost(Host))
@@ -978,6 +981,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             throw new InvalidOperationException("启动本地 VIIPER 时 Host 必须是 localhost、127.0.0.1 或 ::1。");
         }
 
+        // The embedded server binds IPv4 loopback, including when the local
+        // address was entered as localhost or ::1. Keep all clients consistent.
+        if (Host != "127.0.0.1") Host = "127.0.0.1";
         DisposeExitedViiperProcess();
         if (viiperProcess is { HasExited: false })
         {
@@ -997,19 +1003,19 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         string? exe = FindLocalViiperExe();
         if (exe == null)
         {
-            Status = "没有找到本地 VIIPER server，且内置 runtime 释放失败。请确认 EXE 完整。";
+            Status = "无法打开内置 VIIPER。请检查程序完整性及缓存目录写入权限后重试。";
             AppendLog("ERROR viiper server: local runtime not found and embedded extraction failed.");
-            return;
+            throw new InvalidOperationException(Status);
         }
 
-        UsbipRuntime? usbip = FindConfiguredUsbip();
+        UsbipRuntime? usbip = verifiedClient ?? FindConfiguredUsbip();
         if (usbip == null)
         {
             UsbipInstaller? installer = UsbipRuntimeLocator.FindBundledInstaller();
             Status = installer == null
                 ? "未找到 usbip-win2 的 usbip.exe，也没有找到随包安装器。请确认发布包完整。" + UsbipPortableInstallHint
-                : "未找到可用的 usbip-win2。请点击“安装/修复 usbip-win2”，使用 EXE 内置的正式安装器完成安装。" + UsbipPortableInstallHint;
-            AppendLog("[USBIP] usbip.exe not found. VIIPER can answer ping without it, but all three modes will fail during auto-attach.");
+                : "未找到可用的 usbip-win2。请点击「设置 → 修复 USBIP 驱动」，使用 EXE 内置的正式安装器完成安装。" + UsbipPortableInstallHint;
+            AppendLog("[USBIP] usbip.exe not found. VIIPER can answer ping without it, but local modes will fail during auto-attach.");
             if (installer != null)
             {
                 AppendLog("[USBIP] bundled installer available: " + installer.InstallerPath);
@@ -1021,14 +1027,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             RefreshRuntimeReadiness();
             throw new InvalidOperationException(Status);
         }
-        UsbipProbeResult usbipProbe = await UsbipRuntimeLocator.ProbeAsync(
-            usbip,
-            cancellationToken);
-        if (!usbipProbe.Ready)
+        if (verifiedClient == null)
         {
-            Status = "已找到 usbip.exe，但 USBIP 内核驱动尚未就绪。若刚安装完成，通常需要重启 Windows；重启后仍失败再点击“安装/修复 USBIP”。";
-            AppendLog("[USBIP] driver probe failed: " + usbipProbe.Detail);
-            throw new InvalidOperationException(Status);
+            UsbipProbeResult usbipProbe = await UsbipRuntimeLocator.ProbeAsync(usbip, cancellationToken);
+            if (!usbipProbe.Ready)
+            {
+                Status = "已找到 usbip.exe，端口查询失败。请检查 USBIP 路径和驱动状态后重试。";
+                AppendLog("[USBIP] driver probe failed: " + usbipProbe.Detail);
+                throw new InvalidOperationException(Status);
+            }
         }
 
         string logRoot = Path.Combine(
@@ -1037,17 +1044,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             "v6_logs");
         Directory.CreateDirectory(logRoot);
 
-        IReadOnlyList<ViiperPortPair> candidates = BuildViiperPortCandidates(requestedApiPort);
+        IReadOnlyList<ViiperPortPair> candidates = LocalConnectionPreflight.BuildViiperPortCandidates(requestedApiPort);
         var failures = new List<string>();
         AppendLog("[VIIPER_PREFLIGHT] requested_api=127.0.0.1:" + requestedApiPort +
                   " candidates=" + string.Join(",", candidates.Select(c => c.ApiPort + "/" + c.UsbPort)));
         foreach (ViiperPortPair candidate in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            bool portsReady = await PrepareViiperPortCandidateAsync(
-                candidate,
-                failures,
-                cancellationToken);
+            bool portsReady = PrepareViiperPortCandidate(candidate, failures);
             if (!portsReady)
             {
                 continue;
@@ -1076,57 +1080,26 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         }
 
         throw new InvalidOperationException(
-            "VIIPER server 启动失败：所有候选端口都不可用或启动失败。诊断：" +
-            string.Join(" | ", failures.Take(8)));
+            "本机 VIIPER 启动失败。请检查端口占用及访问权限后重试。"
+            + string.Join(" | ", failures.Take(6)));
     }
 
-    private async Task<bool> PrepareViiperPortCandidateAsync(
-        ViiperPortPair candidate,
-        List<string> failures,
-        CancellationToken cancellationToken)
+    private bool PrepareViiperPortCandidate(ViiperPortPair candidate, List<string> failures)
     {
-        bool apiFree = IsLoopbackTcpPortAvailable(candidate.ApiPort, out string apiDetail);
-        bool usbFree = IsLoopbackTcpPortAvailable(candidate.UsbPort, out string usbDetail);
+        var api = LocalConnectionPreflight.ProbePort(candidate.ApiPort);
+        var usb = LocalConnectionPreflight.ProbePort(candidate.UsbPort);
         AppendLog("[VIIPER_PREFLIGHT] candidate source=" + candidate.Source +
-                  " api=127.0.0.1:" + candidate.ApiPort + " " + apiDetail +
-                  " usb=127.0.0.1:" + candidate.UsbPort + " " + usbDetail);
-
-        if (!apiFree)
-        {
-            string? ping = await TryPingViiperOnPortAsync(
-                candidate.ApiPort,
-                TimeSpan.FromMilliseconds(850),
-                cancellationToken);
-            if (ping != null && LooksLikeViiperPing(ping))
-            {
-                AppendLog("[VIIPER_PREFLIGHT] api port " + candidate.ApiPort +
-                          " is occupied by a VIIPER server; cleaning stale process before retry. " + ping);
-                AppendLog(StartupProcessGuard.CleanupConflictingProcesses());
-                await Task.Delay(900, cancellationToken);
-                apiFree = IsLoopbackTcpPortAvailable(candidate.ApiPort, out apiDetail);
-                usbFree = IsLoopbackTcpPortAvailable(candidate.UsbPort, out usbDetail);
-                AppendLog("[VIIPER_PREFLIGHT] after cleanup api=127.0.0.1:" + candidate.ApiPort + " " + apiDetail +
-                          " usb=127.0.0.1:" + candidate.UsbPort + " " + usbDetail);
-            }
-        }
-
-        if (!apiFree)
-        {
-            string summary = "api " + candidate.ApiPort + " unavailable: " + apiDetail;
-            failures.Add(summary);
-            AppendLog("[VIIPER_PREFLIGHT] " + summary + " auto_fallback=1");
-            return false;
-        }
-
-        if (!usbFree)
-        {
-            string summary = "usb " + candidate.UsbPort + " unavailable: " + usbDetail;
-            failures.Add(summary);
-            AppendLog("[VIIPER_PREFLIGHT] " + summary + " auto_fallback=1");
-            return false;
-        }
-
-        return true;
+                  " api=127.0.0.1:" + candidate.ApiPort + " " + api +
+                  " usb=127.0.0.1:" + candidate.UsbPort + " " + usb);
+        if (api == SocketError.Success && usb == SocketError.Success) return true;
+        // An existing VIIPER may belong to another app or Windows session.
+        // A matching ping would not give us permission to stop or reuse it.
+        string reason = api != SocketError.Success
+            ? LocalConnectionPreflight.DescribePort(candidate.ApiPort, api)
+            : LocalConnectionPreflight.DescribePort(candidate.UsbPort, usb);
+        failures.Add(reason);
+        AppendLog("[VIIPER_PREFLIGHT] " + reason + " auto_fallback=1 process_cleanup=false");
+        return false;
     }
 
     private async Task<ViiperStartupFailure?> TryStartLocalViiperServerAsync(
@@ -1188,24 +1161,27 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
                   " args=" + args +
                   " log=" + logPath);
 
-        ViiperStartupFailure? failure = await WaitForViiperStartupAsync(
-            started,
-            ports,
-            logPath,
-            processOutput,
-            cancellationToken);
-        if (failure != null)
+        bool ready = false;
+        try
         {
-            await CleanupFailedViiperProcessAsync(started);
-            if (ReferenceEquals(viiperProcess, started))
-            {
-                viiperProcess = null;
-                localViiperApiPort = null;
-            }
+            var failure = await WaitForViiperStartupAsync(started, ports, logPath, processOutput, cancellationToken);
+            ready = failure == null;
             return failure;
         }
-
-        return null;
+        finally
+        {
+            // A cancelled first connection must not leave a half-started
+            // server marked as reusable for the next attempt.
+            if (!ready)
+            {
+                if (ReferenceEquals(viiperProcess, started))
+                {
+                    viiperProcess = null;
+                    localViiperApiPort = null;
+                }
+                await CleanupFailedViiperProcessAsync(started);
+            }
+        }
     }
 
     private async Task<ViiperStartupFailure?> WaitForViiperStartupAsync(
@@ -1398,7 +1374,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             }
             else if (installerExitCode != 0)
             {
-                Status = "USBIP 安装器返回错误 exit=" + installerExitCode + "。请查看安装向导提示，或再次点击“安装/修复 USBIP”。";
+                Status = "USBIP 安装器返回错误 exit=" + installerExitCode + "。请查看安装向导提示，或再次点击「设置 → 修复 USBIP 驱动」。";
                 AppendLog("[USBIP] installer_failed exit=" + installerExitCode);
             }
             await Task.Delay(1000, cancellationToken);
@@ -1485,6 +1461,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             return;
         }
 
+        if (FirstSetup && !discoveryOffered)
+        {
+            if (DeferStartupPrompts) { discoveryAwaitingWindow = true; return; }
+            startupAutomationRan = true;
+            await OpenDiscoveryAsync();
+            return;
+        }
         if (AutoReconnectOnStartupEnabled && IsLoopbackHost(Host) && usbipPromptDeferred)
         {
             startupAutomationWaitingForUsbip = true;
@@ -1528,8 +1511,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             await hostResumeGate.WaitAsync(cancellationToken);
             IReadOnlySet<string> preferred = PrimaryPreferredAddresses(primarySlot);
             bool onlyPreferred = !string.IsNullOrWhiteSpace(manualReconnectAddress) || startupAutomationActive && preferred.Count > 0;
-            if (manualReconnectTarget != null)
-                await inputSource.StartManualAsync(manualReconnectTarget, ConnectedPro2AddressesExcept(primarySlot),
+            if ((manualReconnectTarget ?? DiscoveredBleTarget(primarySlot)) is { } primaryTarget)
+                await inputSource.StartManualAsync(primaryTarget, ConnectedPro2AddressesExcept(primarySlot),
                     ResolveStickCalibration, progress, cancellationToken);
             else await inputSource.StartAsync(
                 progress,
@@ -1736,15 +1719,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             if (runtime == null && DeferMissingUsbipPrompt())
                 throw new InvalidOperationException("未找到 USBIP，请打开助手选择程序或安装。");
             if (runtime == null && await AskForMissingUsbipAsync(cancellationToken)) runtime = FindConfiguredUsbip();
-            if (runtime == null)
-            {
-                Status = "未找到 USBIP，正在打开内置安装向导。安装后继续检查；可手动指定非默认路径。";
-                AppendLog("[FIRST_RUN] usbip_executable_missing=true installing_bundled=true");
-                await InstallUsbipAsync(cancellationToken);
-                runtime = FindConfiguredUsbip();
-                if (runtime == null) usbipPickerOffered = false;
-                if (runtime == null && await AskForMissingUsbipAsync(cancellationToken)) runtime = FindConfiguredUsbip();
-            }
             if (runtime == null) throw new InvalidOperationException("未找到 USBIP 程序。请完成内置安装，或在设置中手动选择 usbip.exe。" + UsbipPortableInstallHint);
             UsbipProbeResult probe = await UsbipRuntimeLocator.ProbeAsync(runtime, cancellationToken);
             if (!probe.Ready)
@@ -1752,21 +1726,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
                 AppendLog("[FIRST_RUN] executable_found=true source=" + runtime.Source + " exe=\"" + runtime.ExePath + "\" probe=" + probe.Detail);
                 throw new InvalidOperationException("已找到 USBIP，但程序 / 驱动检查未通过：" + probe.Detail + "。可重新绑定 usbip.exe 或使用安装/修复；仅在安装器要求时重启 Windows。");
             }
+            // Reuse only our own live child. A listener on the configured port
+            // could be a different program, even another copy of VIIPER.
+            await StartLocalViiperServerAsync(cancellationToken, runtime);
+            return;
         }
 
-        try
-        {
-            await PingCoreAsync(cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch when (IsLoopbackHost(Host))
-        {
-            await StartLocalViiperServerAsync(cancellationToken);
-            await PingCoreAsync(cancellationToken);
-        }
+        // Explicit remote configuration retains the existing client-only path.
+        await PingCoreAsync(cancellationToken);
     }
 
     private void StartAutoReconnect()
@@ -2244,8 +2211,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             IReadOnlySet<string> preferred = slot.Index == 1 ? PrimaryPreferredAddresses(slot) : PreferredAddressSetForSlot(slot);
             bool onlyPreferred = slot.Index == 1 && !string.IsNullOrWhiteSpace(manualReconnectAddress) ||
                 startupAutomationActive && preferred.Count > 0;
-            if (slot.Index == 1 && manualReconnectTarget != null)
-                await slot.InputSource.StartManualAsync(manualReconnectTarget, excluded, ResolveStickCalibration,
+            if (((slot.Index == 1 ? manualReconnectTarget : null) ?? DiscoveredBleTarget(slot)) is { } requested)
+                await slot.InputSource.StartManualAsync(requested, excluded, ResolveStickCalibration,
                     progress, cancellationToken);
             else await slot.InputSource.StartAsync(
                 progress,
@@ -2282,6 +2249,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     private string LastKnownPro2AddressForSlot(Pro2ControllerSlot slot)
     {
+        if (DiscoveredBleTarget(slot) is { } selected) return selected.AddressText;
         string[] addresses = V60UserSettings.NormalizeAddressSlots(userSettings.LastConnectedPro2Addresses);
         int index = slot.Index - 1;
         return index >= 0 && index < addresses.Length
@@ -3373,12 +3341,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         Status = "设备枚举诊断已写入日志。重点看 [VIIPER_DUMP]、[USBIP_PORT]、[PNP_HID]。";
     }
 
+    private bool OwnsCurrentViiperServer() =>
+        IsLoopbackHost(Host) && int.TryParse(Port, out int api) && localViiperApiPort == api &&
+        viiperProcess is { HasExited: false };
+
     private async Task CleanupStaleVirtualDevicesAsync(CancellationToken cancellationToken)
     {
-        if (!IsLoopbackHost(Host))
-        {
-            throw new InvalidOperationException("清理残留虚拟设备只允许本地 VIIPER（localhost/127.0.0.1），避免误删远端 USBIP bus。");
-        }
+        if (!OwnsCurrentViiperServer())
+            throw new InvalidOperationException("当前没有本助手启动的本机服务。未清理其他程序的手柄。");
 
         await StopAutoReconnectAsync();
         await StopSessionAsync(updateStatus: false);
@@ -3391,7 +3361,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         {
             AppendLog(line);
         }
-        Status = "虚拟设备已按 USBIP detach → VIIPER remove 顺序清理。Steam 内存中的旧 If_Hid 需使用“刷新 Steam 缓存”完成一次性收尾。";
+        Status = "已检查本助手的虚拟手柄。若 Steam 仍显示旧手柄，可手动刷新 Steam 缓存。";
     }
 
     private async Task RefreshSteamControllerCacheAsync(CancellationToken cancellationToken)
@@ -3499,9 +3469,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         CancellationToken cancellationToken,
         bool includePnpDump)
     {
-        if (!IsLoopbackHost(Host))
+        if (!OwnsCurrentViiperServer() || session != null || pro2Slots.Any(s => s.Session != null))
         {
-            AppendLog("[VIRTUAL_DEVICE_GUARD] skipped reason=" + reason + " host=" + Host);
+            AppendLog("[VIRTUAL_DEVICE_GUARD] skipped_unowned_or_active reason=" + reason + " host=" + Host);
             return;
         }
 
@@ -3988,112 +3958,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         localViiperApiPort = null;
     }
 
-    private static IReadOnlyList<ViiperPortPair> BuildViiperPortCandidates(int requestedApiPort)
-    {
-        var candidates = new List<ViiperPortPair>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        void Add(int apiPort, string source)
-        {
-            int usbPort = DeriveUsbPort(apiPort);
-            if (!IsValidTcpPort(apiPort) ||
-                !IsValidTcpPort(usbPort) ||
-                apiPort == usbPort)
-            {
-                return;
-            }
-
-            string key = apiPort + "/" + usbPort;
-            if (seen.Add(key))
-            {
-                candidates.Add(new ViiperPortPair(apiPort, usbPort, source));
-            }
-        }
-
-        Add(requestedApiPort, "requested");
-        if (requestedApiPort != 3242)
-        {
-            Add(requestedApiPort + 100, "requested_plus_100");
-            Add(requestedApiPort + 200, "requested_plus_200");
-            Add(requestedApiPort + 1000, "requested_plus_1000");
-        }
-
-        Add(33242, "fallback_1");
-        Add(34242, "fallback_2");
-        Add(35242, "fallback_3");
-        Add(36242, "fallback_4");
-        Add(37242, "fallback_5");
-        return candidates;
-    }
-
-    private static int DeriveUsbPort(int apiPort)
-    {
-        if (apiPort == 3242)
-        {
-            return 3241;
-        }
-
-        return apiPort == 1 ? 2 : apiPort - 1;
-    }
-
-    private static bool IsValidTcpPort(int port)
-    {
-        return port is >= 1 and <= 65535;
-    }
-
-    private static bool IsLoopbackTcpPortAvailable(int port, out string detail)
-    {
-        if (!IsValidTcpPort(port))
-        {
-            detail = "invalid_port";
-            return false;
-        }
-
-        TcpListener? listener = null;
-        try
-        {
-            listener = new TcpListener(IPAddress.Loopback, port);
-            listener.Server.ExclusiveAddressUse = true;
-            listener.Start();
-            detail = "free";
-            return true;
-        }
-        catch (SocketException ex)
-        {
-            detail = "busy socket_error=" + ex.SocketErrorCode + " message=\"" + SanitizeForLog(ex.Message) + "\"";
-            return false;
-        }
-        catch (Exception ex)
-        {
-            detail = "probe_error=" + ex.GetType().Name + " message=\"" + SanitizeForLog(ex.Message) + "\"";
-            return false;
-        }
-        finally
-        {
-            listener?.Stop();
-        }
-    }
-
-    private async Task<string?> TryPingViiperOnPortAsync(
-        int apiPort,
-        TimeSpan timeout,
-        CancellationToken cancellationToken)
-    {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(timeout);
-        try
-        {
-            return await PingCoreAsync(apiPort, timeoutCts.Token);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
 
     private static string ReadTailText(string path, int maxLines)
     {
@@ -4147,28 +4011,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             .Replace("\"", "'");
     }
 
-    private static bool IsLoopbackHost(string value)
-    {
-        string candidate = (value ?? "").Trim();
-        if (candidate.Length == 0 ||
-            candidate.Equals("localhost", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return IPAddress.TryParse(candidate, out IPAddress? address) &&
-               IPAddress.IsLoopback(address);
-    }
-
-    private static bool LooksLikeViiperPing(string response)
-    {
-        return response.Contains("\"server\":\"VIIPER\"", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private sealed record ViiperPortPair(
-        int ApiPort,
-        int UsbPort,
-        string Source);
+    private static bool IsLoopbackHost(string value) => LocalConnectionPreflight.IsLocal(value);
 
     private sealed record ViiperStartupFailure(
         bool PortConflict,
@@ -4421,14 +4264,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         if (first.Contains("usbip", StringComparison.OrdinalIgnoreCase) &&
             first.Contains("not found", StringComparison.OrdinalIgnoreCase))
         {
-            return "VIIPER 找不到 usbip.exe。请点击“安装/修复 usbip-win2”，使用 EXE 内置的正式安装器，完成后重新启动本地 VIIPER。" +
+            return "VIIPER 找不到 usbip.exe。请点击「设置 → 修复 USBIP 驱动」，使用 EXE 内置的正式安装器，完成后重新启动本地 VIIPER。" +
                    UsbipPortableInstallHint;
         }
 
         if (first.Contains("attach", StringComparison.OrdinalIgnoreCase) ||
             first.Contains("device handler", StringComparison.OrdinalIgnoreCase))
         {
-            return "USBIP 虚拟设备挂载失败。若刚安装/修复 USBIP，请先重启 Windows；重启后仍失败再点击“安装/修复 USBIP”。原始错误：" + first;
+            return "USBIP 虚拟设备挂载失败。若刚安装/修复 USBIP，请先重启 Windows；重启后仍失败再点击「设置 → 修复 USBIP 驱动」。原始错误：" + first;
         }
 
         if (first.Contains("actively refused", StringComparison.OrdinalIgnoreCase) ||
@@ -4509,5 +4352,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        if (propertyName is nameof(UnifiedConnectText) or nameof(UnifiedCanConnect) or nameof(Busy) or nameof(IsLocalOutput))
+        {
+            OnPropertyChanged(nameof(DiscoveryStartLabel));
+            OnPropertyChanged(nameof(CanStartSelection));
+            OnPropertyChanged(nameof(CanFindControllers));
+        }
     }
 }

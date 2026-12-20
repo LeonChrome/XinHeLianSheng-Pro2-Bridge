@@ -94,6 +94,7 @@ public sealed partial class MainViewModel
             !string.Equals(inputSource.ConnectedAddress, candidate.AddressText, StringComparison.OrdinalIgnoreCase))
             return new(false, "此地址未通过 Pro2 身份或真实 FD2 输入验证。请确认配对广播，或尝试其他候选。");
         RememberConnectedAddress(pro2Slots[0]);
+        ForgetDiscoveryChoice(1);
         manualReconnectTarget = candidate;
         // Same output/calibration/rate policy as the main connection button; no second bridge implementation.
         try { await EnterGameAsync(token, allowAutomaticConnect: false); }

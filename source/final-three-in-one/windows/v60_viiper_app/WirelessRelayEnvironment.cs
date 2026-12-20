@@ -22,7 +22,15 @@ public sealed record WirelessRelayRadio(string InstanceId,string Name,string Ser
         StandardHci||SystemBluetoothReady?"系统蓝牙驱动无法直接外发。请选择已就绪的 WinUSB 蓝牙发射器。":
         IsRealtekVendor?"此 Realtek 型号尚无匹配的外发固件。":"未识别为可外发的经典蓝牙 USB 接口。";
     public bool Healthy=>StatusKnown&&ProblemCode==0&&(DevNodeStatus&0x400)==0&&(DevNodeStatus&8)!=0;
-    public bool SystemBluetoothReady=>Healthy&&Service.Equals("BTHUSB",StringComparison.OrdinalIgnoreCase);
+    // Only the integrated chooser requests WinRT information. Enumeration used by
+    // the radio worker stays independent from the UI and never opens a controller.
+    public Guid Container { get; init; }
+    public bool WindowsInterface { get; init; }
+    public bool? Powered { get; init; }
+    public bool? BleCentral { get; init; }
+    public bool? Classic { get; init; }
+    public bool SystemBluetoothReady=>Healthy&&Powered!=false&&!Service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase)&&
+        (WindowsInterface||Service.Equals("BTHUSB",StringComparison.OrdinalIgnoreCase));
     public bool Ready=>KnownBackend&&Healthy&&Service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase);
     // The guarded driver helper can recover only these two BTHUSB failures.
     // Disabled devices and every other error remain visible, without enabling preparation.
@@ -61,22 +69,35 @@ public static class WirelessRelayEnvironment
             instanceId.StartsWith(@"HID\",StringComparison.OrdinalIgnoreCase))return false;
         return classGuid.Equals(BluetoothClass,StringComparison.OrdinalIgnoreCase)||service.Equals("BTHUSB",StringComparison.OrdinalIgnoreCase);
     }
-    public static IReadOnlyList<WirelessRelayRadio> EnumerateRadios()
+    internal static bool SuppliesInput(NintendoHidDevice device,WirelessRelayRadio candidate) =>
+        device.Kind==NintendoInputKind.Pro1Bluetooth &&
+        CM_Locate_DevNodeW(out uint node,device.InstanceId,0)==0 &&
+        HidNative.Ancestors(node).Contains(candidate.InstanceId,StringComparer.OrdinalIgnoreCase);
+
+    public static IReadOnlyList<WirelessRelayRadio> EnumerateRadios() => EnumerateCore(false);
+    internal static IReadOnlyList<WirelessRelayRadio> EnumerateForSelection() => EnumerateCore(true);
+    private static IReadOnlyList<WirelessRelayRadio> EnumerateCore(bool reportFailure)
     {
         var result=new List<WirelessRelayRadio>();
+        IReadOnlyList<WirelessRelayRadio> Unavailable(uint error)
+        {
+            if (reportFailure) throw new System.IO.IOException($"无法读取 Windows 设备列表（CM 0x{error:X}）。请等待设备识别完成后刷新。");
+            return result;
+        }
         if(!OperatingSystem.IsWindows())return result;
         // Enumerate present device nodes, not enabled USB interfaces: disabled
         // radios and a BTHUSB radio stopped with code 43 can have no interface.
         char[]? presentIds=null;
         for(int attempt=0;attempt<3;attempt++)
         {
-            if(CM_Get_Device_ID_List_SizeW(out uint size,null,Present)!=0||size is <1 or >1048576)return result;
+            uint sizeResult = CM_Get_Device_ID_List_SizeW(out uint size,null,Present);
+            if(sizeResult!=0||size is <1 or >1048576)return Unavailable(sizeResult);
             var buffer=new char[size];
             uint read=CM_Get_Device_ID_ListW(null,buffer,size,Present);
             if(read==0){presentIds=buffer;break;}
-            if(read!=0x1a)return result; // CR_BUFFER_SMALL: retry a changing PnP list.
+            if(read!=0x1a)return Unavailable(read); // CR_BUFFER_SMALL: retry a changing PnP list.
         }
-        if(presentIds==null)return result;
+        if(presentIds==null)return Unavailable(0x1a);
         foreach(string id in new string(presentIds).Split('\0',StringSplitOptions.RemoveEmptyEntries))
         {
             try
@@ -93,7 +114,9 @@ public static class WirelessRelayEnvironment
             if(name.Contains(';'))name=name[(name.LastIndexOf(';')+1)..];
             string driverKey=key?.GetValue("Driver") as string??"";
             using var driver=driverKey.Length==0?null:Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\"+driverKey);
-            result.Add(new(id,name,service,HasKnownBackend(id),realtek,driver?.GetValue("ProviderName") as string??"",driver?.GetValue("DriverVersion") as string??"",driver?.GetValue("DriverDate") as string??"",problem,status,statusKnown,hciClass));
+            Guid.TryParse(key?.GetValue("ContainerID") as string, out var container);
+            result.Add(new(id,name,service,HasKnownBackend(id),realtek,driver?.GetValue("ProviderName") as string??"",driver?.GetValue("DriverVersion") as string??"",driver?.GetValue("DriverDate") as string??"",problem,status,statusKnown,hciClass)
+                { Container=container });
             }
             catch(UnauthorizedAccessException){ /* An unrelated protected devnode must not hide all radios. */ }
             catch(System.Security.SecurityException){ }

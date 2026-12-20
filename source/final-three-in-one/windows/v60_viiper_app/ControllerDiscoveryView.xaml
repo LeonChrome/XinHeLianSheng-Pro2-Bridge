@@ -1,0 +1,77 @@
+<UserControl x:Class="Y700Switch2V60Viiper.ControllerDiscoveryView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="WhenTrue"/>
+        <Style x:Key="ScanNote" TargetType="TextBlock">
+            <Style.Triggers>
+                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <Grid Margin="0,0,4,0">
+        <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Border Background="{DynamicResource DeepGreen}" Padding="20,14" CornerRadius="14">
+                    <StackPanel>
+                        <TextBlock Text="01    USB     →     02    蓝牙" FontWeight="SemiBold" Foreground="#BCE6D6" FontSize="12"/>
+                        <TextBlock Text="{Binding DiscoveryTitle}" FontWeight="Bold" FontSize="24" Margin="0,6" Foreground="White"/>
+                        <TextBlock Text="有线请接入数据线。Pro2 按住配对键，等指示灯滚动。Pro1 无线请先在 Windows 中配对。" TextWrapping="Wrap" Foreground="#E1FAF0"/>
+                        <ProgressBar Height="3" Margin="0,15,0,0" Foreground="#7ADEB7" Background="#466A5E"
+                                     IsIndeterminate="{Binding IsDiscovering}" Visibility="{Binding IsDiscovering,Converter={StaticResource WhenTrue}}"/>
+                    </StackPanel>
+                </Border>
+                <ItemsControl ItemsSource="{Binding DiscoveryDevices}" Margin="0,6,0,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Padding="14,6" CornerRadius="12" BorderThickness="1" Margin="0,6,0,2">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="BorderBrush" Value="#D7E5DF"/><Setter Property="Background" Value="White"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Selected}" Value="True">
+                                                <Setter Property="BorderBrush" Value="#138064"/><Setter Property="Background" Value="#EAF8F2"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                                          ToolTip="{Binding Hint}" AutomationProperties.Name="{Binding Label}">
+                                    <DockPanel>
+                                        <Border Background="White" CornerRadius="8" Margin="10,0,16,0" Padding="4,1">
+                                        <Rectangle Width="86" Height="48" RenderOptions.BitmapScalingMode="HighQuality">
+                                            <Rectangle.Fill><ImageBrush ImageSource="{Binding Option.Artwork}" Viewbox="{Binding Option.ArtworkViewbox}" Stretch="Uniform"/></Rectangle.Fill>
+                                        </Rectangle>
+                                        </Border>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="16" Foreground="#153B32"/>
+                                            <TextBlock Text="{Binding Detail}" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="#506B61" FontSize="13"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </CheckBox>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Style="{StaticResource ScanNote}" Text="{Binding DiscoveryNote}" Margin="4,6,4,0" TextWrapping="Wrap" Foreground="#835415"/>
+                <TextBlock Style="{StaticResource ScanNote}" Text="{Binding SelectionAdvice}" Margin="4,4,4,0" Foreground="#725019" TextWrapping="Wrap"/>
+                <Border Style="{DynamicResource Card}" Margin="0,12,0,0" Padding="16,9" Visibility="{Binding CanScanAgain,Converter={StaticResource WhenTrue}}">
+                    <StackPanel>
+                        <TextBlock Text="本机游玩检查" FontWeight="SemiBold" FontSize="15"/>
+                        <TextBlock Text="{Binding DiscoveryCheck}" Margin="0,5,0,5" TextWrapping="Wrap"/>
+                        <TextBlock Text="蓝牙转发不使用 USBIP，可单独检查发射器。" Style="{DynamicResource MutedText}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="1" Margin="0,12,0,0">
+            <TextBlock Text="本机最多选择 4 只，蓝牙转发请选择 1 只。连接成功后再打开 Steam。" Style="{DynamicResource MutedText}" Margin="0,0,0,10" TextWrapping="Wrap"/>
+            <WrapPanel>
+                <Button Content="{Binding DiscoveryAction}" Style="{DynamicResource Primary}" Command="{Binding AcceptDiscoveryCommand}" IsEnabled="{Binding CanAcceptDiscovery}"/>
+                <Button Content="重新扫描" Command="{Binding DiscoverControllersCommand}" IsEnabled="{Binding CanScanAgain}"/>
+                <Button Content="手动设置" Command="{Binding CloseDiscoveryCommand}"/>
+            </WrapPanel>
+        </StackPanel>
+    </Grid>
+</UserControl>

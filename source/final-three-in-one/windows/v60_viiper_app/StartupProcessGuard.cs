@@ -16,64 +16,28 @@ public static class StartupProcessGuard
 
     public static string LastSummary { get; private set; } = "";
 
-    public static string CleanupConflictingProcesses()
+    public static string InspectConflictingProcesses()
     {
         int currentId = Environment.ProcessId;
-        var stopped = new List<string>();
-        var failed = new List<string>();
-
+        var detected = new List<string>();
         foreach (Process process in Process.GetProcesses())
         {
-            if (process.Id == currentId)
+            using (process)
             {
-                process.Dispose();
-                continue;
-            }
-
-            string processName;
-            try
-            {
-                processName = process.ProcessName;
-            }
-            catch
-            {
-                process.Dispose();
-                continue;
-            }
-
-            string? path = SafeMainModulePath(process);
-            if (!IsConflictingManager(processName) &&
-                !IsManagedViiperServer(processName, path))
-            {
-                process.Dispose();
-                continue;
-            }
-
-            try
-            {
-                int id = process.Id;
-                process.Kill(entireProcessTree: true);
-                bool exited = process.WaitForExit(2500);
-                stopped.Add(
-                    processName +
-                    "#" + id +
-                    (exited ? "" : "(kill_pending)") +
-                    (string.IsNullOrWhiteSpace(path) ? "" : " " + path));
-            }
-            catch (Exception ex)
-            {
-                failed.Add(processName + "#" + process.Id + " " + ex.GetType().Name + ": " + ex.Message);
-            }
-            finally
-            {
-                process.Dispose();
+                try
+                {
+                    if (process.Id == currentId) continue;
+                    string name = process.ProcessName;
+                    if (IsConflictingManager(name) ||
+                        (name.Equals("viiper-haptic", StringComparison.OrdinalIgnoreCase) &&
+                         IsManagedViiperServer(name, SafeMainModulePath(process))))
+                        detected.Add(name + "#" + process.Id);
+                }
+                catch (Exception) { /* The process may have exited during enumeration. */ }
             }
         }
-
-        LastSummary = stopped.Count == 0 && failed.Count == 0
-            ? "[STARTUP_GUARD] no stale Manager/VIIPER process found."
-            : "[STARTUP_GUARD] stopped=" + string.Join(" | ", stopped) +
-              (failed.Count == 0 ? "" : " failed=" + string.Join(" | ", failed));
+        LastSummary = "[STARTUP_GUARD] read_only=true possible_conflicts=" +
+            (detected.Count == 0 ? "none" : string.Join(" | ", detected));
         WriteStartupLog(LastSummary);
         return LastSummary;
     }

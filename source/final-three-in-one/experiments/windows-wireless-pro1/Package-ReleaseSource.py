@@ -12,7 +12,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 APP = "source/final-three-in-one/"
 PROJECT = [
     "README.md", "LICENSE", "NOTICE.md", "ACKNOWLEDGEMENTS.md", "global.json",
-    "docs/RELEASE-v4.0.md", "docs/physical-inputs.md", APP + "README.md",
+    "docs/RELEASE-v4.0.md", "docs/RELEASE-v4.4.0.md", "docs/RELEASE-v4.5.0.md",
+    "docs/images/v4.4-home.png", "docs/images/v4.4-hd-rumble.png", "docs/images/v4.5-discovery.png",
+    "docs/physical-inputs.md", "docs/physical-inputs.en.md", APP + "README.md", APP + "README.en.md",
     APP + "LICENSE", APP + "windows/v60_viiper_app",
     APP + "experiments/windows-wireless-pro1", APP + "tools/tests/pure_software_core_test",
     APP + "tools/tests/Test-TrayBehavior.ps1",

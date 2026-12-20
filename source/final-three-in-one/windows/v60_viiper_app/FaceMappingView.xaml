@@ -20,6 +20,21 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+        <DataTemplate x:Key="StickResponseControls">
+            <StackPanel>
+                <DockPanel>
+                    <TextBlock Text="{Binding Side}" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding Anti, StringFormat='反死区 {0:F1}%'}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider Minimum="0" Maximum="50" TickFrequency="0.5" SmallChange="0.5" LargeChange="1"
+                        IsSnapToTickEnabled="True" Value="{Binding Anti, Mode=TwoWay}" Margin="0,8"
+                        AutomationProperties.Name="{Binding Side, StringFormat='{}{0}反死区'}"/>
+                <ComboBox ItemsSource="{Binding Options}" DisplayMemberPath="Label" SelectedValuePath="Curve"
+                          SelectedValue="{Binding Curve, Mode=TwoWay}" Margin="0,0,0,6" FontSize="13"
+                          AutomationProperties.Name="{Binding Side, StringFormat='{}{0}响应曲线'}"/>
+                <TextBlock Text="{Binding Preview}" Style="{DynamicResource MutedText}"/>
+            </StackPanel>
+        </DataTemplate>
         <DataTemplate x:Key="KeyRow">
             <Grid Height="39">
                 <Grid.ColumnDefinitions>
@@ -87,7 +102,7 @@
         <Border Style="{DynamicResource Card}" Padding="12,9" Margin="0,10,0,0">
             <Expander Header="摇杆中心死区" IsExpanded="False">
                 <StackPanel Margin="0,6,0,0">
-                    <TextBlock Text="四种模式共用。0% 关闭软件死区，摇杆漂移时可适当调高。" Style="{DynamicResource MutedText}" Margin="0,0,0,10"/>
+                    <TextBlock Text="所有手柄和模式共用。漂移时调高中心死区，设为 0% 可关闭。" Style="{DynamicResource MutedText}" Margin="0,0,0,10"/>
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
                         <StackPanel>
@@ -105,10 +120,20 @@
                             <Slider Minimum="0" Maximum="20" TickFrequency="0.5" SmallChange="0.5" LargeChange="1" IsSnapToTickEnabled="True" Value="{Binding RightStickDeadzone, Mode=TwoWay}" Margin="0,10,0,10" AutomationProperties.Name="右摇杆死区"/>
                         </StackPanel>
                     </Grid>
+                    <Expander Header="反死区与响应曲线" IsExpanded="False" Margin="0,0,0,8">
+                        <StackPanel Margin="0,6,0,6">
+                            <TextBlock Text="游戏内轻推无反应时，小幅提高反死区。数值过大会造成起步突跳。" Style="{DynamicResource MutedText}" Margin="0,0,0,10"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <ContentControl Content="{Binding LeftResponseEditor}" ContentTemplate="{StaticResource StickResponseControls}" HorizontalContentAlignment="Stretch"/>
+                                <ContentControl Grid.Column="2" Content="{Binding RightResponseEditor}" ContentTemplate="{StaticResource StickResponseControls}" HorizontalContentAlignment="Stretch"/>
+                            </Grid>
+                        </StackPanel>
+                    </Expander>
                     <WrapPanel>
-                        <Button Content="保存死区" Command="{Binding SaveStickDeadzonesCommand}" Padding="14,8"/>
-                        <Button Content="恢复 4%" Command="{Binding ResetStickDeadzonesCommand}" Padding="14,8"/>
-                        <TextBlock Text="{Binding StickDeadzoneStatus}" Style="{DynamicResource MutedText}" VerticalAlignment="Center"/>
+                        <Button Content="保存摇杆调校" Command="{Binding SaveStickDeadzonesCommand}" Padding="14,8"/>
+                        <Button Content="恢复默认" Command="{Binding ResetStickDeadzonesCommand}" Padding="14,8" ToolTip="中心死区 4%，反死区 0%，线性响应。保存后生效。"/>
+                        <TextBlock Text="{Binding StickDeadzoneStatus}" Style="{DynamicResource MutedText}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                     </WrapPanel>
                 </StackPanel>
             </Expander>

@@ -26,6 +26,7 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
     IGamepadSessionInputSource, IGamepadSignaledInputSource, IGamepadOutputSink
 {
     private static readonly ConcurrentDictionary<string, byte> Owners = new(StringComparer.OrdinalIgnoreCase);
+    internal static bool InUse(string physicalId) => Owners.ContainsKey(physicalId);
     private readonly NintendoHidDevice device;
     private readonly NintendoPhysicalParser parser;
     private readonly Action<string> log;
@@ -76,7 +77,7 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
     public string CapabilitySummary => device.IsPro1
         ? "Pro1：按键、摇杆、陀螺仪、震动；实体没有背键和 C 键。NFC："+
             (device.Kind==NintendoInputKind.Pro1Bluetooth ? device.InputLength>=362 ? "只读实验，需实卡验证。" : "此 HID 接口未暴露完整 NFC 报告。" : "USB 路线尚未接入，请改用 Pro1 蓝牙读取。")
-        : "Pro2 USB：按键、摇杆、背键、C 键、陀螺仪、震动。NFC 请使用 Pro2 无线读卡；USB NFC 尚未接入。";
+        : "Pro2 USB：按键、摇杆、背键、C 键、陀螺仪、震动。需要读卡时可用 Pro2 无线或一代 Switch 外发读卡功能。";
     public string NfcStatus => nfcStatus;
     public bool IsReadingNfc => nfcBusy;
     public double CurrentParsedRateHz
@@ -145,7 +146,8 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
         INintendoUsbCommandChannel? suppliedCommands = null)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposeStarted)!=0,this);
-        if (!Owners.TryAdd(device.PhysicalId,0)) throw new IOException("这只实体手柄已被其他槽位使用。");
+        if (!Owners.TryAdd(device.PhysicalId,0))
+            throw new IOException("这只手柄已由本助手打开。请先断开原槽位或停止转发，再重试。");
         ownsDevice=true;
         try
         {
@@ -180,7 +182,10 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
             long deadline=Stopwatch.GetTimestamp();
             while (Volatile.Read(ref total)<3 && Stopwatch.GetElapsedTime(deadline).TotalSeconds<4)
             { token.ThrowIfCancellationRequested(); if (readTask.IsCompleted) await readTask; await Task.Delay(50,token); }
-            if (total<3 || readTask.IsCompleted) throw new IOException("初始化未取得持续有效输入。请退出其他控制器软件，检查 USB 数据线／系统蓝牙配对。");
+            if (total<3 || readTask.IsCompleted)
+                throw new IOException("未收到持续有效的输入。" + (device.Kind == NintendoInputKind.Pro1Bluetooth
+                    ? "请唤醒手柄，确认 Windows 蓝牙中已连接后重试。"
+                    : "请检查 USB 数据线后重新连接。" + LocalConnectionPreflight.SteamAdvice()));
             running=true; status="已连接 · "+device.Kind;
             outputTask=Task.Run(()=>OutputLoopAsync(lifetime.Token));
             log("[PHYSICAL_INPUT_READY] "+MetricsSummary+" windows_native_transport="+(suppliedTransport==null)+" scope=current_connection_only");

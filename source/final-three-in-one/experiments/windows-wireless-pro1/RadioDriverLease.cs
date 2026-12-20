@@ -33,17 +33,38 @@ public sealed class RadioDriverLease:IAsyncDisposable
         if(process.ExitCode!=0)throw new IOException("发射器检查失败："+await error);
         return await output;
     }
+    internal static async Task CheckBindingAsync(WirelessRelayRadio radio,string runtimeDirectory,CancellationToken token)
+    {
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            using var parsed=JsonDocument.Parse(await InspectAsync(radio.InstanceId,deadline.Token,runtimeDirectory));
+            var inspection=parsed.RootElement;
+            var actual=inspection.GetProperty("radio");
+            if(!string.Equals(actual.GetProperty("instance").GetString(),radio.InstanceId,StringComparison.OrdinalIgnoreCase) ||
+               !string.Equals(actual.GetProperty("service").GetString(),radio.Service,StringComparison.OrdinalIgnoreCase) ||
+               actual.GetProperty("problem_code").GetInt32()!=radio.ProblemCode ||
+               (radio.DriverVersion.Length>0 && actual.GetProperty("version").GetString()!=radio.DriverVersion))
+                throw new IOException("发射器状态或驱动已变化。请刷新后重试。");
+            string inf=actual.GetProperty("inf").GetString() ?? "";
+            if(!System.Text.RegularExpressions.Regex.IsMatch(inf,@"\Aoem[0-9]+\.inf\z",System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                throw new IOException("当前系统蓝牙驱动无法按本工具的备份流程安全切换。请选择已就绪的 WinUSB 发射器。");
+            if(!inspection.GetProperty("known_binding_available").GetBoolean())
+                throw new IOException("未通过本机 WinUSB 绑定包检查。请选择已就绪的发射器，或切回本机电脑。未修改驱动。"+
+                    inspection.GetProperty("error").GetString());
+        }
+        catch(OperationCanceledException) when(!token.IsCancellationRequested)
+        {throw new IOException("发射器只读检查超时，请等待设备稳定后刷新重试。未修改驱动。");}
+    }
+
     public static async Task<RadioDriverLease?> PrepareAsync(WirelessRelayRadio radio,Action<string> log,CancellationToken token,string? runtimeDirectory=null,bool continuous=false,bool upstreamSwitch=false)
     {
         if(radio.Ready)return null; // Never restore a WinUSB configuration we did not change.
         if(!radio.CanPrepare)throw new NotSupportedException("所选蓝牙尚无可用外发后端，未修改驱动。可选已支持的 Realtek / Actions。");
         runtimeDirectory=Path.GetFullPath(runtimeDirectory??AppContext.BaseDirectory);
-        string inspection=await InspectAsync(radio.InstanceId,token,runtimeDirectory);
-        using(var parsed=JsonDocument.Parse(inspection))
-        {
-            if(!parsed.RootElement.GetProperty("known_binding_available").GetBoolean())
-                throw new IOException("尚未找到此发射器已信任的 WinUSB 绑定包："+parsed.RootElement.GetProperty("error").GetString()+"。未修改驱动。");
-        }
+        await CheckBindingAsync(radio,runtimeDirectory,token);
+        token.ThrowIfCancellationRequested();
         string state=Path.Combine(Root,DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")[..6]);
         CreatePrivate(state);
         string helper=Path.Combine(state,"RadioDriver.ps1");
@@ -82,11 +103,18 @@ public sealed class RadioDriverLease:IAsyncDisposable
                 await Task.Delay(200,bounded.Token);
             }
         }
-        catch
+        catch(Exception ex)
         {
-            // The already elevated guard handles cancellation and restores even
-            // if the UI disappears. Signal before returning a prepare error.
-            await File.WriteAllTextAsync(Path.Combine(state,"restore.request"),"prepare_aborted",CancellationToken.None);
+            // Never report recovery solely on a request file. The guard can still
+            // be working, even if the initiating UI operation has been cancelled.
+            try { await File.WriteAllTextAsync(Path.Combine(state,"restore.request"),"prepare_aborted",CancellationToken.None); }
+            catch(Exception signalError) when(signalError is IOException or UnauthorizedAccessException)
+            { throw new IOException("恢复请求未写入。请检查所选适配器并查看本次备份目录 "+state,signalError); }
+            finally { helperProcess.Dispose(); }
+            log("[RADIO_PREPARE_ABORTED] restore_requested=true state="+state+" error="+ex.Message);
+            if(ex is OperationCanceledException && token.IsCancellationRequested)throw;
+            if(ex is OperationCanceledException)
+                throw new IOException("发射器准备超时，已请求恢复。请等待并刷新，若未恢复请查看 "+state,ex);
             throw;
         }
     }

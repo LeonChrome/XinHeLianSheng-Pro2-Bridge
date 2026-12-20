@@ -129,7 +129,9 @@
                 </ControlTemplate>
             </TabControl.Template>
             <TabItem Tag="M2,6 Q3,2 7,3 H15 Q19,2 20,6 L22,14 Q22,19 16,13 H6 Q0,19 0,14 Z M4,8 H9 M6.5,5.5 V10.5 M14,9 h1 M16,6 h1" Header="手柄" AutomationProperties.Name="手柄">
-                <Grid>
+              <Grid>
+                <local:ControllerDiscoveryView x:Name="DiscoveryPanel" Visibility="{Binding DiscoveryOpen,Converter={StaticResource BoolVisibility}}"/>
+                <Grid Visibility="{Binding ShowConnectionHome,Converter={StaticResource BoolVisibility}}">
                     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <ScrollViewer x:Name="HomeScrollViewer" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" ScrollChanged="HomeScrollViewer_ScrollChanged">
                     <StackPanel Margin="0,0,4,0">
@@ -149,6 +151,7 @@
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
+                                <TextBlock Margin="16,10,16,0" Text="{Binding DiscoverySummary}" Foreground="{StaticResource Accent}" TextWrapping="Wrap" Visibility="{Binding HasDiscoverySummary,Converter={StaticResource BoolVisibility}}"/>
                                 <Grid x:Name="HomeFlow" Margin="12,10,12,10" IsEnabled="{Binding CanOperate}">
                                     <Grid.Style>
                                         <Style TargetType="Grid">
@@ -439,8 +442,9 @@
                 </ScrollViewer>
                         <StackPanel Grid.Row="1" Margin="0,8,0,0">
                         <WrapPanel>
-                            <Button Content="{Binding UnifiedConnectText}" Command="{Binding ConnectPro2InputCommand}" Style="{StaticResource Primary}" IsEnabled="{Binding UnifiedCanConnect}" Visibility="{Binding ShowUnifiedConnect, Converter={StaticResource BoolVisibility}}" HorizontalAlignment="Left" MinWidth="150"/>
+                            <Button Content="{Binding DiscoveryStartLabel}" Command="{Binding ConnectPro2InputCommand}" Style="{StaticResource Primary}" IsEnabled="{Binding CanStartSelection}" Visibility="{Binding ShowUnifiedConnect, Converter={StaticResource BoolVisibility}}" HorizontalAlignment="Left" MinWidth="150"/>
                             <Button Content="已退出配对页，确认连接" Command="{Binding ConfirmSwitchPairingCommand}" Style="{StaticResource Primary}" IsEnabled="{Binding CanConfirmSwitchPairing}" Visibility="{Binding SwitchPairingConfirmationPending, Converter={StaticResource BoolVisibility}}" HorizontalAlignment="Left"/>
+                            <Button Content="查找手柄" Command="{Binding DiscoverControllersCommand}" Visibility="{Binding IsLocalOutput,Converter={StaticResource BoolVisibility}}" IsEnabled="{Binding CanFindControllers}" ToolTip="先查找 USB，再查找蓝牙。已连接时请先停止并断开手柄。"/>
                             <Button Content="手动连接…" ToolTip="按广播地址手动选择 Pro2" Click="ManualConnect_Click" IsEnabled="{Binding CanUseLocalTools}" Visibility="{Binding ShowManualConnection, Converter={StaticResource BoolVisibility}}"/>
                             <Button Content="{Binding StopActionLabel}" Command="{Binding CompactStopCommand}" IsEnabled="{Binding UnifiedCanStop}"/>
                             <Button Content="NFC 读卡…" Click="PhysicalInputs_Click" Visibility="{Binding IsLocalOutput, Converter={StaticResource BoolVisibility}}" ToolTip="Pro2 无线读取 NTAG215 / amiibo，保存原始文件。Pro1 蓝牙为试验支持。"/>
@@ -472,6 +476,7 @@
                         </StackPanel>
                         <TextBlock Grid.Row="2" Text="{Binding Status}" ToolTip="{Binding Status}" TextTrimming="CharacterEllipsis" MaxHeight="38" Style="{StaticResource MutedText}" Margin="0,2,0,2"/>
                 </Grid>
+              </Grid>
             </TabItem>
             <TabItem Tag="M1,9 V13 M6,5 V17 M11,0 V22 M16,5 V17 M21,9 V13" Header="震动" AutomationProperties.Name="震动">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">

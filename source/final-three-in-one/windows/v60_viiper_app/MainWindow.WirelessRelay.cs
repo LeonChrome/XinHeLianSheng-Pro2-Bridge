@@ -6,6 +6,13 @@ namespace Y700Switch2V60Viiper;
 
 public partial class MainWindow
 {
+    internal static bool ConfirmRelayDriverChange(WirelessRelayRadio radio,ControllerInputKind input)
+    {
+        if (System.Windows.Application.Current?.MainWindow is not { IsVisible:true } owner) return false;
+        return System.Windows.MessageBox.Show(owner,WirelessRelayPreflight.Confirmation(radio,input),
+            "确认切换蓝牙发射器",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
+    }
+
     private async void LoadWirelessTag_Click(object sender,RoutedEventArgs e)
     {
         if(DataContext is not MainViewModel vm||!vm.CanUseWirelessNfc)return;

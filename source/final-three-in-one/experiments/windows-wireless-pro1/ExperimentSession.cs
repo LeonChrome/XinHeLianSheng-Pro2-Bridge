@@ -74,6 +74,9 @@ public sealed partial class ExperimentSession:IAsyncDisposable
     public bool ReceiverRecovering=>receiverRecovering&&!radioEnded;
     public bool AwaitingPro1Initialization=>outputMode==WirelessPadMode.Pro1&&receiverConnected&&pro1Delivery==0;
     public bool RadioFinished=>radioEnded;
+    public string? LeasedRadioId => radioLease?.InstanceId;
+    public string? RadioBackupDirectory => radioLease?.StateDirectory;
+    public bool RadioRestorePending => radioLease is { Prepared:true, Restored:false };
     public bool DeferSwitchPairing {get;set;}
     public bool PairingConfirmationPending=>CanConfirmSwitchPairing&&Volatile.Read(ref pairingRequest)>0;
     private bool CanConfirmSwitchPairing=>DeferSwitchPairing&&outputMode==WirelessPadMode.Pro1&&relayStarted&&
@@ -217,12 +220,24 @@ public sealed partial class ExperimentSession:IAsyncDisposable
         // An idle consumer queue is not a failed USB link or lost RF packets.
         producerTask=Task.Run(()=>ProduceAsync(lifetime.Token));
     }
-    public async Task ConnectBleAsync(CancellationToken token)
+    public async Task ConnectBleAsync(CancellationToken token, Pro2ManualCandidate? target=null,
+        Func<string, Pro2StickCalibrationProfile?>? calibrationResolver=null)
     {
         if(source!=null)throw new InvalidOperationException("本轮已有实体输入。");
         var ble=new Pro2BleInputSource();
         lock(rumbleProfileGate){ble.SetRumbleGain(rumbleProfile);source=ble;}
-        try{await ble.StartAsync(new Progress<string>(Log),token).ConfigureAwait(false);if(!ble.IsRunning)throw new IOException("Pro2 BLE 输入未建立："+ble.Status);ble.PrepareForConsumerSession();}
+        try
+        {
+            var progress=new Progress<string>(Log);
+            if(target==null)await ble.StartAsync(progress,token).ConfigureAwait(false);
+            else await ble.StartManualAsync(target,new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                calibrationResolver,progress,token).ConfigureAwait(false);
+            if(!ble.IsRunning)throw new IOException("Pro2 BLE 输入未建立："+ble.Status);
+            if(target!=null && (!string.Equals(ble.ConnectedAddress,target.AddressText,StringComparison.OrdinalIgnoreCase)
+                || ble.ConnectedAddressType!=target.AddressType))
+                throw new IOException("未确认所选 Pro2 的地址和类型。请重新扫描后选择该手柄。");
+            ble.PrepareForConsumerSession();
+        }
         catch{await ble.DisposeAsync();source=null;throw;}
         Log("[BLE_RELAY_INPUT] "+SourceMetrics);producerTask=Task.Run(()=>ProduceAsync(lifetime.Token));
     }

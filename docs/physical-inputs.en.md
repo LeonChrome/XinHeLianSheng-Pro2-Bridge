@@ -6,6 +6,8 @@ Use a Nintendo Switch 2 Pro Controller (Pro2) or an original Switch Pro Controll
 
 ## Connect a controller
 
+With no saved controller, the app checks USB, connected Pro1 Bluetooth HID devices and then nearby Pro2 advertisements. Select one to four results for local play. Bluetooth candidates are verified when you connect. Use **查找手柄** to rescan or choose **手动设置** for manual setup. A running Steam process alone does not prove that it holds the USB interface.
+
 On the home screen, choose the connection type, controller model and **本机电脑** (This PC). For more than one controller, open **多手柄…** (Multiple controllers) and choose a device, connection type and output mode for each slot. **NFC 读卡…** (Read NFC) works with a controller you've already connected.
 
 | Input | How to connect |

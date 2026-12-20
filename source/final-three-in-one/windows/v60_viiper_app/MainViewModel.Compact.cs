@@ -227,6 +227,7 @@ public sealed partial class MainViewModel
 
     private void RefreshCompactPresentation()
     {
+        RefreshDiscoveryOutput();
         foreach (var slot in pro2Slots) slot.RefreshFromSource();
         OnPropertyChanged(nameof(MultiControllerSummary));
         RefreshBleCompatibilityPresentation();

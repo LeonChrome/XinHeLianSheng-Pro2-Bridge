@@ -14,6 +14,7 @@ public sealed partial class MainViewModel
     public Func<CancellationToken, Task<string?>>? RequestUsbipExecutableAsync { get; set; }
     private bool usbipPickerOffered;
     private bool usbipPromptDeferred;
+    private bool discoveryAwaitingWindow;
     private bool startupAutomationWaitingForUsbip;
     public bool DeferStartupPrompts { get; set; }
 
@@ -22,6 +23,12 @@ public sealed partial class MainViewModel
     public async Task ResumeStartupPromptsAsync()
     {
         if (DeferStartupPrompts || previewOnly || shuttingDown) return;
+        if (discoveryAwaitingWindow)
+        {
+            discoveryAwaitingWindow = false;
+            await RunStartupAutomationAsync();
+            return;
+        }
         if (usbipPromptDeferred)
         {
             await RunExclusiveAsync("检查 USBIP", async token =>
@@ -48,6 +55,7 @@ public sealed partial class MainViewModel
             return;
         }
         InitializeEnvironmentInfo();
+        if (FirstSetup) return; // First-run discovery checks local output after both scans.
         await RunExclusiveAsync("检查 USBIP", async token =>
         {
             await RefreshRuntimeReadinessAsync(token);

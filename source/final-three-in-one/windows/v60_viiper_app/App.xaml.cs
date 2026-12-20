@@ -131,11 +131,11 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        // Acquire the shared mutex before stale-process cleanup. A second click
+        // Acquire the shared mutex before read-only process inspection. A second click
         // must not terminate the live manager and drop its BLE connection.
         if (!bleDiagnosticCli && !Bootstrap.SafeStartup) ListenForManualLaunch(uiSmoke);
         if (!bleDiagnosticCli && !uiSmoke && !Bootstrap.SafeStartup)
-            StartupProcessGuard.CleanupConflictingProcesses();
+            StartupProcessGuard.InspectConflictingProcesses();
         base.OnStartup(e);
         if (bleDiagnosticCli)
         {

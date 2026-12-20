@@ -9,8 +9,10 @@ public sealed class Pro2HidReportParser
     private const int Fd2FullReportMinLength = 60;
     public const uint Fd2HeadsetPresentMask = 0x10000000u;
     private const ushort Center12 = GamepadState.AxisCenter;
-    private const ushort CenterLearnMaxDelta = 256;
     private const ushort FullScaleRange = 1600;
+    // A steady push outside the 4% default used to become a new center after
+    // twenty samples because the learner accepted 256 counts (16% of travel).
+    private const int CenterLearnMaxDelta = FullScaleRange * 4 / 100;
     private readonly object gate = new();
     private readonly AxisCalibration standardAxis = new();
     private readonly AxisCalibration legacyAxis = new();
@@ -30,8 +32,9 @@ public sealed class Pro2HidReportParser
     {
         lock (gate)
         {
-            standardAxis.ApplyDeadzones(settings.Normalize());
-            legacyAxis.ApplyDeadzones(settings.Normalize());
+            var normalized = settings.Normalize();
+            standardAxis.ApplyDeadzones(normalized);
+            legacyAxis.ApplyDeadzones(normalized);
         }
     }
 
@@ -537,13 +540,15 @@ public sealed class Pro2HidReportParser
         public StickDeadzoneSettings Deadzones { get; private set; } = new();
         public void ApplyDeadzones(StickDeadzoneSettings next)
         {
-            if (Deadzones == next) return;
+            bool leftChanged = Deadzones.LeftPercent != next.LeftPercent;
+            bool rightChanged = Deadzones.RightPercent != next.RightPercent;
             Deadzones = next;
+            if (!leftChanged && !rightChanged) return;
             // The legacy auto-center learner must not absorb deliberate small
             // movements when a user explicitly reduces/removes the deadzone.
             // Preserve the separately saved physical calibration as the origin.
-            CenterLx = profile.CenterLx; CenterLy = profile.CenterLy;
-            CenterRx = profile.CenterRx; CenterRy = profile.CenterRy;
+            if (leftChanged) { CenterLx = profile.CenterLx; CenterLy = profile.CenterLy; }
+            if (rightChanged) { CenterRx = profile.CenterRx; CenterRy = profile.CenterRy; }
             ResetSums();
         }
         public string Summary =>
@@ -693,16 +698,16 @@ public sealed class Pro2HidReportParser
 
         public void LearnIfCentered(GamepadButtons buttons, ushort lx, ushort ly, ushort rx, ushort ry)
         {
-            if (profile.CenterCalibrated || capture != null || Deadzones.LeftPercent != 4 || Deadzones.RightPercent != 4)
+            bool learnLeft = Deadzones.LeftPercent == 4;
+            bool learnRight = Deadzones.RightPercent == 4;
+            if (profile.CenterCalibrated || capture != null || (!learnLeft && !learnRight))
             {
                 return;
             }
 
             if (buttons == GamepadButtons.None &&
-                NearFactoryCenter(lx) &&
-                NearFactoryCenter(ly) &&
-                NearFactoryCenter(rx) &&
-                NearFactoryCenter(ry))
+                (!learnLeft || (CanLearn(lx, CenterLx) && CanLearn(ly, CenterLy))) &&
+                (!learnRight || (CanLearn(rx, CenterRx) && CanLearn(ry, CenterRy))))
             {
                 sumLx += lx;
                 sumLy += ly;
@@ -711,10 +716,16 @@ public sealed class Pro2HidReportParser
                 sampleCount++;
                 if (sampleCount >= SamplesRequired)
                 {
-                    CenterLx = (ushort)(sumLx / sampleCount);
-                    CenterLy = (ushort)(sumLy / sampleCount);
-                    CenterRx = (ushort)(sumRx / sampleCount);
-                    CenterRy = (ushort)(sumRy / sampleCount);
+                    if (learnLeft)
+                    {
+                        CenterLx = (ushort)(sumLx / sampleCount);
+                        CenterLy = (ushort)(sumLy / sampleCount);
+                    }
+                    if (learnRight)
+                    {
+                        CenterRx = (ushort)(sumRx / sampleCount);
+                        CenterRy = (ushort)(sumRy / sampleCount);
+                    }
                     ResetSums();
                 }
             }
@@ -731,17 +742,16 @@ public sealed class Pro2HidReportParser
             bool negative = delta < 0;
             int magnitude = negative ? -delta : delta;
             double percent = axis is StickAxis.Lx or StickAxis.Ly ? Deadzones.LeftPercent : Deadzones.RightPercent;
-            int axisDeadzone = (int)Math.Round(FullScaleRange * percent / 100);
-            if (magnitude <= axisDeadzone) return Center12;
-
             int directionalRange = FullScaleRange;
             if (profile.RangeCalibrated)
             {
                 int measuredRange = negative ? center - minimum : maximum - center;
-                directionalRange = Math.Max(
-                    axisDeadzone + 1,
-                    (int)Math.Round(measuredRange * CalibratedEndpointReserve));
+                directionalRange = (int)Math.Round(measuredRange * CalibratedEndpointReserve);
             }
+            // A percentage must be relative to this direction's calibrated
+            // travel, including the same endpoint reserve used below.
+            int axisDeadzone = (int)Math.Round(directionalRange * percent / 100);
+            if (magnitude <= axisDeadzone) return Center12;
             int usable = directionalRange - axisDeadzone;
             int target = negative ? Center12 : GamepadState.AxisMax - Center12;
             int scaled = ((magnitude - axisDeadzone) * target + usable / 2) / usable;
@@ -801,15 +811,9 @@ public sealed class Pro2HidReportParser
             return value is >= Center12 - 512 and <= Center12 + 512;
         }
 
-        private static bool NearFactoryCenter(ushort value)
-        {
-            int delta = value - Center12;
-            if (delta < 0)
-            {
-                delta = -delta;
-            }
-            return delta <= CenterLearnMaxDelta;
-        }
+        private static bool CanLearn(ushort value, ushort currentCenter) =>
+            Math.Abs(value - Center12) <= CenterLearnMaxDelta &&
+            Math.Abs(value - currentCenter) <= CenterLearnMaxDelta;
 
         private void ResetSums()
         {

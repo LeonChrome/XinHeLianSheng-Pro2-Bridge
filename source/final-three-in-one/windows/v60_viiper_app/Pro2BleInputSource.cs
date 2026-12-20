@@ -514,7 +514,16 @@ public sealed partial class Pro2BleInputSource :
         }
     }
 
-    public void SetStickDeadzones(StickDeadzoneSettings settings) => parser.SetStickDeadzones(settings);
+    private StickDeadzoneSettings outputSticks = new();
+
+    public void SetStickDeadzones(StickDeadzoneSettings settings)
+    {
+        lock (gate)
+        {
+            outputSticks = settings.Normalize();
+            parser.SetStickDeadzones(outputSticks);
+        }
+    }
 
     public void SetStickProcessingMode(StickProcessingMode mode)
     {
@@ -1105,6 +1114,9 @@ public sealed partial class Pro2BleInputSource :
             }
 
             state = latest.Clone();
+            // Only transform owned copies. The idle detector, filter, bias
+            // learner and diagnostics continue to use the physical values.
+            outputSticks.ApplyOutput(state);
             age = DateTimeOffset.UtcNow - latestAt;
             return true;
         }
@@ -1123,12 +1135,14 @@ public sealed partial class Pro2BleInputSource :
 
             if (sequentialInput.TryDequeue(out state, out long arrivalTicks))
             {
+                outputSticks.ApplyOutput(state);
                 long elapsedTicks = Math.Max(0, Stopwatch.GetTimestamp() - arrivalTicks);
                 age = TimeSpan.FromSeconds(elapsedTicks / (double)Stopwatch.Frequency);
                 return true;
             }
 
             state = latest.Clone();
+            outputSticks.ApplyOutput(state);
             age = DateTimeOffset.UtcNow - latestAt;
             return true;
         }
@@ -1157,6 +1171,7 @@ public sealed partial class Pro2BleInputSource :
                 return false;
             }
 
+            outputSticks.ApplyOutput(state);
             long elapsedTicks = Math.Max(0, Stopwatch.GetTimestamp() - arrivalTicks);
             age = TimeSpan.FromSeconds(elapsedTicks / (double)Stopwatch.Frequency);
             return true;
@@ -1187,6 +1202,7 @@ public sealed partial class Pro2BleInputSource :
                 return false;
             }
 
+            outputSticks.ApplyOutput(state);
             long elapsedTicks = Math.Max(0, Stopwatch.GetTimestamp() - arrivalTicks);
             age = TimeSpan.FromSeconds(elapsedTicks / (double)Stopwatch.Frequency);
             if (sequentialInput.Count > 0)
@@ -2075,7 +2091,9 @@ public sealed partial class Pro2BleInputSource :
         CancellationToken cancellationToken,
         bool includeUnmatched = false,
         IProgress<Pro2ManualCandidate>? manualProgress = null,
-        Pro2DiscoveryPolicy? discoveryPolicy = null)
+        Pro2DiscoveryPolicy? discoveryPolicy = null,
+        Action<string>? scanFailure = null,
+        Action<int>? observedCount = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Dictionary<(ulong Address, BluetoothAddressType Type), BleCandidate> found = new();
@@ -2134,7 +2152,7 @@ public sealed partial class Pro2BleInputSource :
                 lock (found)
                 {
                     rejectedAdvertisementCount++;
-                    if (rejectedSamples.Count < 10 && !rejectedSamples.Any(s => s.StartsWith("addr=" + addressText + " ", StringComparison.Ordinal)))
+                    if (observedCount == null && rejectedSamples.Count < 10 && !rejectedSamples.Any(s => s.StartsWith("addr=" + addressText + " ", StringComparison.Ordinal)))
                     {
                         rejectedSamples.Add(DescribeRejectedAdvertisement(args, nintendo, nameMatch));
                     }
@@ -2181,6 +2199,7 @@ public sealed partial class Pro2BleInputSource :
         }
         catch (Exception ex)
         {
+            scanFailure?.Invoke(ex.GetType().Name + " 0x" + ex.HResult.ToString("X8"));
             progress.Report("[PRO2_BLE] " + scanLabel + " scan start failed: " + ex.GetType().Name + ": " + ex.Message);
             UpdateConnectionEvidence(e => e with { ScanError = ex.GetType().Name + " 0x" + ex.HResult.ToString("X8"),
                 ScanModes = e.ScanModes + scanLabel + " ", Error = ex.Message,
@@ -2239,7 +2258,11 @@ public sealed partial class Pro2BleInputSource :
         cancellationToken.ThrowIfCancellationRequested();
         lock (found)
         {
-            List<BleCandidate> result = localWatcher.Status == BluetoothLEAdvertisementWatcherStatus.Stopping ? [] : found.Values
+            observedCount?.Invoke(rawAdvertisementCount);
+            if (stopError != BluetoothError.Success) scanFailure?.Invoke(stopError.ToString());
+            else if (localWatcher.Status is BluetoothLEAdvertisementWatcherStatus.Stopping or BluetoothLEAdvertisementWatcherStatus.Aborted)
+                scanFailure?.Invoke(localWatcher.Status.ToString());
+            List<BleCandidate> result = localWatcher.Status == BluetoothLEAdvertisementWatcherStatus.Stopping && scanFailure == null ? [] : found.Values
                 .OrderByDescending(c => c.Score)
                 .ThenByDescending(c => c.Rssi)
                 .ToList();

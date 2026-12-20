@@ -74,7 +74,7 @@ public sealed partial class MainViewModel
     public bool HasWirelessSetupAdvice => WirelessSetupAdvice.Length > 0;
     private static bool MissingReceiver(ControllerInputKind kind, WirelessRelayRadio radio, IEnumerable<WirelessRelayRadio> radios) =>
         kind is ControllerInputKind.Pro2Ble or ControllerInputKind.Pro1Bluetooth &&
-        !radios.Any(other => other.SystemBluetoothReady && !radio.InstanceId.Equals(other.InstanceId, StringComparison.OrdinalIgnoreCase));
+        !radios.Any(other => WirelessRelayPreflight.CanReceive(kind, radio, other));
 
     private void NotifyRoute()
     {

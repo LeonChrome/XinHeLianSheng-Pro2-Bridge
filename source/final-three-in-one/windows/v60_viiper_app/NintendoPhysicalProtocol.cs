@@ -82,7 +82,11 @@ public sealed class NintendoPhysicalParser
             // USB report 05 carries the FD2 layout after its report ID. ACKs and
             // vendor responses never increment physical-input counters.
             bool parsed = report.Length >= 61 && report[0] == 5 && parser.TryParseFd2Payload(report[1..], out state, out _);
-            if (parsed) bias.Apply(state, now);
+            if (parsed)
+            {
+                bias.Apply(state, now);
+                deadzones.ApplyOutput(state);
+            }
             return parsed;
         }
         if (report.Length < 49 || report[0] is not (0x30 or 0x31) || !parser.TryParseHidInputReport(report, out state, out _)) return false;
@@ -109,6 +113,8 @@ public sealed class NintendoPhysicalParser
         lastTimer = report[1]; hasTimer = true;
         state.MotionTimestampUs = clock;
         bias.Apply(state, now);
+        // Both factory and manual calibration have completed. Shape once.
+        deadzones.ApplyOutput(state);
         return true;
     }
     private ushort Axis(int raw, int axis)

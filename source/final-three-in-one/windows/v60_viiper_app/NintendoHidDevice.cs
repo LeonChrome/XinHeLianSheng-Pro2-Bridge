@@ -34,18 +34,24 @@ public sealed record NintendoHidDevice(string Path, string InstanceId, string Ph
         return !ids.Any(n => n.Contains("USBIP") || n.Contains("VIIPER") || n.StartsWith("ROOT\\USB")) &&
             ids.Any(n => n.StartsWith("BTHENUM\\") || n.StartsWith("USB\\ROOT_HUB"));
     }
-    public static IReadOnlyList<NintendoHidDevice> Enumerate()
+    public static IReadOnlyList<NintendoHidDevice> Enumerate() => EnumerateTransport(null);
+
+    internal static IReadOnlyList<NintendoHidDevice> EnumerateTransport(bool? wireless)
     {
         HidNative.HidD_GetHidGuid(out Guid guid);
         var result = new List<NintendoHidDevice>();
         foreach (var entry in HidNative.Interfaces(guid))
         {
+            // Check ancestry before opening any handles in the transport-specific pass.
+            string[]? ancestry = wireless.HasValue ? HidNative.Ancestors(entry.DevInst) : null;
+            if (ancestry != null && (ancestry.Any(n => n.StartsWith(@"BTHENUM\", StringComparison.OrdinalIgnoreCase)) != wireless ||
+                !IsPhysicalChain(ancestry))) continue;
             using var h = HidNative.Open(entry.Path, 0, false);
             if (h.IsInvalid) continue;
             var attr = new HidNative.Attributes { Size = Marshal.SizeOf<HidNative.Attributes>() };
             if (!HidNative.HidD_GetAttributes(h, ref attr) || attr.Vendor != 0x057e ||
                 attr.Product is not (0x2009 or 0x2069)) continue;
-            string[] chain = HidNative.Ancestors(entry.DevInst);
+            string[] chain = ancestry ?? HidNative.Ancestors(entry.DevInst);
             if (!IsPhysicalChain(chain) || !HidNative.HidD_GetPreparsedData(h, out IntPtr data)) continue;
             try
             {
@@ -146,18 +152,30 @@ internal sealed class NintendoHidConnection : INintendoHidTransport
     private readonly int outputLength;
     public NintendoHidConnection(NintendoHidDevice device)
     {
-        var input = HidNative.Open(device.Path, 0x80000000, true);
-        if (input.IsInvalid) { input.Dispose(); throw new Win32Exception(Marshal.GetLastWin32Error(), "不能打开手柄 HID 输入（可能被其他手柄软件独占或隐藏）"); }
+        var input = OpenChannel(device, 0x80000000, "打开 HID 输入");
         try
         {
-            var output = HidNative.Open(device.Path, 0x40000000, true);
-            if (output.IsInvalid) { output.Dispose(); throw new Win32Exception(Marshal.GetLastWin32Error(), "不能打开手柄 HID 输出"); }
-            writer = new(output, FileAccess.Write, 1, true);
-            HidNative.HidD_SetNumInputBuffers(input, 64);
-            reader = new(input, FileAccess.Read, 1, true);
-            outputLength = device.OutputLength;
+            var output = OpenChannel(device, 0x40000000, "打开 HID 输出");
+            try
+            {
+                writer = new(output, FileAccess.Write, 1, true);
+                HidNative.HidD_SetNumInputBuffers(input, 64);
+                reader = new(input, FileAccess.Read, 1, true);
+                outputLength = device.OutputLength;
+            }
+            catch { output.Dispose(); throw; }
         }
         catch { input.Dispose(); throw; }
+    }
+
+    private static SafeFileHandle OpenChannel(NintendoHidDevice device, uint access, string stage)
+    {
+        var handle = HidNative.Open(device.Path, access, true);
+        if (!handle.IsInvalid) return handle;
+        int error = Marshal.GetLastWin32Error();
+        handle.Dispose();
+        throw new Win32Exception(error, LocalConnectionPreflight.DeviceFailure(device.Kind, stage, error,
+            device.Kind != NintendoInputKind.Pro1Bluetooth && LocalConnectionPreflight.SteamRunning()));
     }
     public ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token) => reader.ReadAsync(buffer, token);
     public async Task WriteAsync(ReadOnlyMemory<byte> report, CancellationToken token)
@@ -196,9 +214,10 @@ internal sealed class Pro2UsbCommands : INintendoUsbCommandChannel
     [StructLayout(LayoutKind.Sequential)] private struct Pipe { public int Type; public byte Id; public ushort MaxPacket; public byte Interval; }
     private Pro2UsbCommands(SafeFileHandle handle, IntPtr usb, byte inputPipe, byte outputPipe)
     { this.handle = handle; this.usb = usb; this.inputPipe = inputPipe; this.outputPipe = outputPipe; }
-    public static Pro2UsbCommands Open(NintendoHidDevice device, Action<string>? log = null)
+    // Uses SetupAPI and registry metadata only. Do not claim a WinUSB handle
+    // while the user is still choosing devices.
+    internal static IEnumerable<HidNative.Entry> MatchingInterfaces(NintendoHidDevice device, Action<string>? log = null)
     {
-        log ??= _ => { };
         // The device's actual interface GUID is supplied by its installed INF/OS
         // descriptor, not by our virtual controller's private WinUSB GUID.
         var guids = new HashSet<Guid>();
@@ -217,18 +236,40 @@ internal sealed class Pro2UsbCommands : INintendoUsbCommandChannel
                     guids.Add(guid);
             }
         }
-        log("[USB_INTERFACE_PROBE] registry_guids="+string.Join(",",guids));
-        string failure="no_matching_device_interface";
+        log?.Invoke("[USB_INTERFACE_PROBE] registry_guids="+string.Join(",",guids));
         foreach (Guid guid in guids)
         foreach (var entry in HidNative.Interfaces(guid))
         {
             string[] chain = HidNative.Ancestors(entry.DevInst);
             bool matches=NintendoHidDevice.IsPhysicalChain(chain) && chain.Contains(device.PhysicalId, StringComparer.OrdinalIgnoreCase);
-            log("[USB_INTERFACE_PROBE] interface="+entry.InstanceId+" physical_match="+matches+" path="+entry.Path);
-            if (!matches) continue;
+            log?.Invoke("[USB_INTERFACE_PROBE] interface="+entry.InstanceId+" physical_match="+matches+" path="+entry.Path);
+            if (matches) yield return entry;
+        }
+    }
+
+    internal const string MissingInterfaceAdvice = "未发现匹配的 Pro2 USB 命令接口。请重新插拔数据线，检查厂商接口的 WinUSB 驱动后重试。不要替换 HID 或整个复合设备的驱动。";
+
+    public static Pro2UsbCommands Open(NintendoHidDevice device, Action<string>? log = null)
+    {
+        log ??= _ => { };
+        string failure="no_matching_device_interface";
+        int? openError = null;
+        foreach (var entry in MatchingInterfaces(device,log))
+        {
             var h = HidNative.Open(entry.Path, 0xc0000000, true);
-            if (h.IsInvalid) { failure="CreateFile win32="+Marshal.GetLastWin32Error(); log("[USB_INTERFACE_PROBE] "+failure); h.Dispose(); continue; }
-            if (!WinUsb_Initialize(h, out var usb)) { failure="WinUsb_Initialize win32="+Marshal.GetLastWin32Error(); log("[USB_INTERFACE_PROBE] "+failure); h.Dispose(); continue; }
+            if (h.IsInvalid)
+            {
+                openError = Marshal.GetLastWin32Error();
+                failure="CreateFile win32="+openError;
+                log("[USB_INTERFACE_PROBE] "+failure); h.Dispose(); continue;
+            }
+            if (!WinUsb_Initialize(h, out var usb))
+            {
+                openError = Marshal.GetLastWin32Error();
+                failure="WinUsb_Initialize win32="+openError;
+                log("[USB_INTERFACE_PROBE] "+failure); h.Dispose(); continue;
+            }
+            openError = null;
             bool success = false;
             try
             {
@@ -246,10 +287,11 @@ internal sealed class Pro2UsbCommands : INintendoUsbCommandChannel
             }
             finally { if (!success) { WinUsb_Free(usb); h.Dispose(); } }
         }
-        string advice=failure=="CreateFile win32=5"
-            ? "请先正常退出 Steam 及其他手柄工具，再接入本程序；连接后可重新打开 Steam。若仍被拒绝，再检查设备访问权限。"
-            : "请查看 USB_INTERFACE_PROBE 的接口与系统错误记录，核对对应厂商接口。";
-        throw new IOException("Pro2 USB 命令接口未打开（"+failure+"）。"+advice);
+        if (failure == "no_matching_device_interface") throw new IOException(MissingInterfaceAdvice);
+        if (openError is int code)
+            throw new IOException(LocalConnectionPreflight.DeviceFailure(device.Kind, "打开 Pro2 USB 命令接口",
+                code, LocalConnectionPreflight.SteamRunning()));
+        throw new IOException("Pro2 USB 命令接口初始化失败（"+failure+"）。请检查厂商接口的 WinUSB 驱动，重新插拔数据线后重试。");
     }
     public byte[] Send(byte command, byte subcommand, byte[] data)
     {
@@ -291,7 +333,7 @@ internal sealed class Pro2UsbCommands : INintendoUsbCommandChannel
     public void Dispose() { lock (gate) { WinUsb_Free(usb); handle.Dispose(); } }
     [DllImport("winusb.dll", SetLastError = true)] private static extern bool WinUsb_Initialize(SafeFileHandle handle, out IntPtr usb);
     [DllImport("winusb.dll")] private static extern bool WinUsb_Free(IntPtr usb);
-    [DllImport("winusb.dll")] private static extern bool WinUsb_QueryInterfaceSettings(IntPtr usb, byte alternate, out InterfaceDescriptor descriptor);
+    [DllImport("winusb.dll", SetLastError = true)] private static extern bool WinUsb_QueryInterfaceSettings(IntPtr usb, byte alternate, out InterfaceDescriptor descriptor);
     [DllImport("winusb.dll")] private static extern bool WinUsb_QueryPipe(IntPtr usb, byte alternate, byte index, out Pipe pipe);
     [DllImport("winusb.dll", SetLastError = true)] private static extern bool WinUsb_SetPipePolicy(IntPtr usb, byte pipe, uint policy, uint size, ref uint value);
     [DllImport("winusb.dll", SetLastError = true)] private static extern bool WinUsb_WritePipe(IntPtr usb, byte pipe, byte[] data, int length, out int written, IntPtr overlapped);

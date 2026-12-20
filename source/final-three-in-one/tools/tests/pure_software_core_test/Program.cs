@@ -25,6 +25,19 @@ internal static class Program
         Directory.CreateDirectory(output);
         try
         {
+            if (args.Contains("--quality-only"))
+            {
+                TestReleasePackaging();
+                QualityRegressionTests.Run(Check, output);
+                Console.WriteLine($"PASS: {checks} release metadata, gyro and haptics checks (offline).");
+                return 0;
+            }
+            if (args.Contains("--v45-only"))
+            {
+                Test45();
+                Console.WriteLine($"PASS: {checks} v4.5 discovery, local, relay and stick checks (offline).");
+                return 0;
+            }
             if (args.Contains("--ultra-only"))
             {
                 UltraSlotRegressionTests.Run(Check);
@@ -147,6 +160,7 @@ internal static class Program
             V28RegressionTests.Run(Check);
             VirtualConfigurationRegressionTests.Run(Check);
             V29RegressionTests.Run(Check, output);
+            Test45();
             PhysicalInputRegressionTests.RunAsync(Check, output).GetAwaiter().GetResult();
             UnifiedConnectionsRegressionTests.Run(Check);
             BleCachedStartupRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
@@ -306,6 +320,14 @@ internal static class Program
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
 
+    private static void Test45()
+    {
+        Discovery45Tests.Run(Check).GetAwaiter().GetResult();
+        Local45Tests.Run(Check);
+        Relay45Tests.Run(Check);
+        Stick45Tests.Run(Check);
+    }
+
     private static void Check(bool condition, string name)
     {
         if (!condition) throw new InvalidOperationException("FAIL: " + name);
@@ -315,9 +337,11 @@ internal static class Program
     private static void TestReleasePackaging()
     {
         var assembly = typeof(MainWindow).Assembly;
-        Check(assembly.GetName().Version?.ToString() == "3.5.1.0", "v3.5.1 release assembly version");
-        Check(assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.StartsWith(
-            "3.5.1-wireless-stability",StringComparison.Ordinal)==true, "v3.5.1 release metadata");
+        Check(assembly.GetName().Version == new Version(4,5,0,0), "v4.5.0 release assembly version");
+        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.5.0.0",
+            "v4.5.0 file version");
+        Check(assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            is "4.5.0" or "4.5.0-ui-compatible", "v4.5.0 release metadata");
         Check(Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,48,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,64,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(78,48,64),
@@ -1112,6 +1136,7 @@ internal static class Program
         var window=new MainWindow{ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=-10000,Top=-10000};
         window.Show();Pump(window);var vm=(MainViewModel)window.DataContext;
         Check(vm.IsLocalOutput&&vm.CanUseNativePro2Output,"local output remains the default");
+        Discovery45Tests.CheckUi(vm,Check,()=>Pump(window),()=>Save(window,"ui-discovery.png"));
         HomeFlowRegressionTests.RunUi(window,vm,Check,()=>Pump(window),name=>Save(window,name));
         HostModeRegressionTests.RunUi(window,vm,Check,()=>Pump(window));
         Save(window,"ui-unified-local.png");
@@ -1582,6 +1607,8 @@ internal static class Program
         Check(vm.LeftStickDeadzone == 0 && vm.RightStickDeadzone == 1.5 && persisted.StickDeadzones == new StickDeadzoneSettings(0,1.5),
             "real sliders bind and save independent deadzones without physical connection");
         Save(window,"ui-stick-deadzone.png");
+        Stick45Tests.CheckUi(Check,faceView,vm,()=>Pump(window));
+        Save(window,"ui-response.png");
         vm.ResetStickDeadzonesCommand.Execute(null); vm.SaveStickDeadzonesCommand.Execute(null);
         zoneExpander.IsExpanded = false; Pump(window);
         for (int tab = 0; tab < tabs.Items.Count; tab++)

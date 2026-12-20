@@ -115,6 +115,7 @@ public sealed partial class MainViewModel
                     ApplyDiscoveredControllers(discoveredControllers);
                 if(e.PropertyName==nameof(Pro2ControllerSlot.SelectedInputKind))
                 {
+                    ForgetDiscoveryChoice(slot.Index);
                     if (slot.Index == 1)
                     {
                         // Restored configurations also change the input kind, without a settings write.
@@ -123,7 +124,7 @@ public sealed partial class MainViewModel
                         NotifyHomeFlow();
                     }
                     ApplyDiscoveredControllers(discoveredControllers);
-                    if(slot.IsPhysicalInputSelected && !previewOnly) _=RefreshControllerDevicesAsync();
+                    if(slot.IsPhysicalInputSelected && !previewOnly && !DiscoveryOpen) _=RefreshControllerDevicesAsync();
                 }
                 if (e.PropertyName is nameof(Pro2ControllerSlot.StickCalibrationStatus) or nameof(Pro2ControllerSlot.GyroCalibrationStatus))
                     OnPropertyChanged(nameof(CalibrationStatusText));

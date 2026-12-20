@@ -126,8 +126,10 @@ internal static class QualityRegressionTests
     private static Tone Decode(Pro2OutputPacket p, bool right = false)
     {
         var f = p.Report.AsSpan(right ? 18 : 2, 5);
-        return new((f[2] >> 4) | ((f[3] & 63) << 4), (f[3] & 192) | (f[4] << 8),
-            f[0] | ((f[1] & 3) << 8), ((f[1] & 252) << 4) | ((f[2] & 15) << 12));
+        // Independent log96 decoder. The 10-bit control is a pitch, not Hz.
+        static int Hz(int pitch) => (int)Math.Round(110.0 * Math.Pow(2.0, (pitch - 333) / 96.0));
+        return new(Hz((f[2] >> 4) | ((f[3] & 63) << 4)), (f[3] & 192) | (f[4] << 8),
+            Hz(f[0] | ((f[1] & 3) << 8)), ((f[1] & 252) << 4) | ((f[2] & 15) << 12));
     }
     private static byte[] Wave(int start, int frames, double lf, double la, double rf = 0, double ra = 0,
         double leftHigh = 0, double leftHighAmp = 0, bool speakers = false)
@@ -170,8 +172,8 @@ internal static class QualityRegressionTests
             var tone = Decode(result.Last!, high);
             int estimate = high ? tone.HighFrequency : tone.LowFrequency;
             int amp = high ? tone.HighAmplitude : tone.LowAmplitude;
-            measurements.Add(new { test = "single_tone", input_hz = frequency, frequency_field = estimate, amplitude_field = amp, telemetry = processor.ConversionTelemetry });
-            Console.WriteLine($"QUALITY tone {frequency} Hz: estimated field {estimate}; amp {amp}");
+            measurements.Add(new { test = "single_tone", input_hz = frequency, decoded_hz = estimate, amplitude_field = amp, telemetry = processor.ConversionTelemetry });
+            Console.WriteLine($"QUALITY tone {frequency} Hz: decoded {estimate} Hz; amp {amp}");
             check(Math.Abs(estimate - frequency) <= 5, "sub-bin frequency estimate " + frequency);
             var other = Decode(result.Last!, !high);
             check(amp > 0 && other.LowAmplitude == 0 && other.HighAmplitude == 0, "actuator separation " + frequency);
@@ -182,7 +184,7 @@ internal static class QualityRegressionTests
         var quality = Feed(new DualSenseHapticAudioProcessor(true), 160, 10000);
         int oldF = Decode(legacy.Last!).LowFrequency, newF = Decode(quality.Last!).LowFrequency;
         check(Math.Abs(newF - 160) < Math.Abs(oldF - 160), "off-bin sine frequency error improves relative to baseline");
-        measurements.Add(new { test = "160_hz_before_after", legacy_frequency_field = oldF, quality_frequency_field = newF,
+        measurements.Add(new { test = "160_hz_before_after", legacy_decoded_hz = oldF, quality_decoded_hz = newF,
             legacy_first_output_ms = legacy.FirstFrame / 48.0, quality_first_output_ms = quality.FirstFrame / 48.0 });
         check(quality.FirstFrame <= 576 && quality.FirstFrame < legacy.FirstFrame, "first spectral output within twelve milliseconds");
         var oldWeak = Feed(new DualSenseHapticAudioProcessor(), 160, 500);
@@ -208,8 +210,11 @@ internal static class QualityRegressionTests
             return value;
         }
         ulong lb = Group(2), rb = Group(18);
-        check((lb & 511) == (ulong)left.HighFrequency && ((lb >> 20) & 511) == (ulong)left.LowFrequency &&
-            (rb & 511) == (ulong)right.HighFrequency, "tone frequency fields preserve native HID-to-BLE order");
+        // At unity gain compare the full packed samples, including all ten
+        // bits of both pitch controls. Sequence counters are outside the samples.
+        check(ble.AsSpan(2,15).SequenceEqual(pair.Last.Report.AsSpan(2,15)) &&
+            ble.AsSpan(18,15).SequenceEqual(pair.Last.Report.AsSpan(18,15)),
+            "all tone and amplitude fields preserve native HID-to-BLE order");
         check(((lb >> 10) & 1023) > 0 && ((lb >> 30) & 1023) > 0 && ((rb >> 30) & 1023) == 0,
             "independent amplitude bands survive physical BLE packing");
         var scheduler = new DualSenseHapticRumbleScheduler(true);

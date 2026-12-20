@@ -12,10 +12,10 @@
     <AssemblyTitle>PRO2 手柄助手</AssemblyTitle>
     <Product>PRO2 手柄助手</Product>
     <Description>适用于 Windows 10 / 11 x64 的 Pro2 纯软件手柄助手，支持 Pro2、Pro1、Xbox 与 PS5 兼容模式</Description>
-    <Version>4.4.0</Version>
-    <AssemblyVersion>4.4.0.0</AssemblyVersion>
-    <FileVersion>4.4.0.0</FileVersion>
-    <InformationalVersion>4.4.0-ultra</InformationalVersion>
+    <Version>4.5.0</Version>
+    <AssemblyVersion>4.5.0.0</AssemblyVersion>
+    <FileVersion>4.5.0.0</FileVersion>
+    <InformationalVersion>4.5.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PublishSingleFile>true</PublishSingleFile>
@@ -38,7 +38,7 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(CompatibilityRendering)' == 'true'">
     <DefineConstants>$(DefineConstants);PRO2_COMPATIBILITY_RENDERING</DefineConstants>
-    <InformationalVersion>4.4.0-ultra-ui-compatible</InformationalVersion>
+    <InformationalVersion>4.5.0-ui-compatible</InformationalVersion>
     <AssemblyTitle>PRO2 手柄助手 · Ultra</AssemblyTitle>
     <Product>PRO2 手柄助手 · Ultra</Product>
   </PropertyGroup>

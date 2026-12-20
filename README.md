@@ -35,6 +35,8 @@ Use your Switch 2 Pro or original Switch Pro Controller on Windows. Play on Stea
 - **震动**　展开「HD 震动调校」，分别调整左右握把的低频、高频、弱震补偿和强震柔化。选手柄编号可试震或扫频。想保留原生 Pro2 震动数据，把总强度与两侧强度都设为 100%，再点「重置调校」。[查看调校界面](docs/images/v4.4-hd-rumble.png)
 - **键位映射**　默认按位置对应。实体 B 在下方，对应 Xbox A 或 PS5 ×。可调整常规键、背键和 C 键，PS5 模式还支持触控板点击、轻触、滑动和画圈。四种模式分别保存震动和键位预设，可另存、重命名和切换。
 
+感谢 [W4014](https://github.com/W4014) 在[社区分支 v4.5.2-mod.6](https://github.com/W4014/XinHeLianSheng-Pro2-Bridge/releases/tag/pro2-v4.5.2-mod.6) 中探索左右摇杆独立调校。主线 v4.5.0 的反死区和响应曲线设计参考了这项工作。
+
 ### 转发给一代 Switch
 
 用 USB 数据线把手柄接到电脑，选「蓝牙转发」和 Pro1，保留「一代 Switch 模式」。选择发射器后点「连接并转发」。在 Switch 上打开「手柄 → 更改握法／顺序」，用接电脑的手柄按 L＋R，再按 A。
@@ -79,6 +81,8 @@ If Windows reports a USB sharing conflict, exit other controller tools and retry
 
 - **Rumble (震动).** Open **HD 震动调校** to adjust low and high frequencies, boost subtle effects or soften heavy impacts for each grip. Select a controller to test either grip or run a sweep. To preserve native Pro2 rumble data, set the master and both grips to 100% and select **重置调校** (Reset tuning). [See the controls](docs/images/v4.4-hd-rumble.png)
 - **Button mapping (键位映射).** Buttons follow their physical positions by default. The bottom button, B, maps to Xbox A or PS5 ×. Remap standard buttons, back buttons and C. PS5 mode also supports touchpad clicks, taps, swipes and circles. Each output mode remembers its own rumble and button presets. You can save copies, rename them and switch between them.
+
+Thanks to [W4014](https://github.com/W4014) for exploring independent stick tuning in the [v4.5.2-mod.6 community fork](https://github.com/W4014/XinHeLianSheng-Pro2-Bridge/releases/tag/pro2-v4.5.2-mod.6). That work inspired the anti-deadzone and response curve controls in v4.5.0.
 
 ### Play on an original Nintendo Switch
 

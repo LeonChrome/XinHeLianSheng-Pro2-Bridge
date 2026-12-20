@@ -2,6 +2,14 @@
 
 [English](#english)
 
+### 社区贡献
+
+感谢 [W4014](https://github.com/W4014) 在[社区分支 v4.5.2-mod.6](https://github.com/W4014/XinHeLianSheng-Pro2-Bridge/releases/tag/pro2-v4.5.2-mod.6) 中探索左右摇杆独立调校。主线 v4.5.0 的反死区和响应曲线设计参考了这项工作。主线在现有输入处理流程中独立实现了这两项功能。
+
+该分支还提供自定义曲线控制点，并集成了社区用户提供的《寂静岭 f》NS 键位布局 MOD。两项均为分支功能，主线 v4.5.0 未包含。
+
+### 项目与工具
+
 当前 Windows 程序及转发功能参考并使用以下项目，具体许可保留在源码和分发包中：
 
 - VIIPER / usbip-win2：本机虚拟 USB 手柄与输出通道；修改后的 VIIPER 对应源码在仓库内提供。
@@ -23,6 +31,14 @@
 ## English
 
 [简体中文](#致谢)
+
+### Community contributions
+
+Thanks to [W4014](https://github.com/W4014) for exploring independent stick tuning in the [v4.5.2-mod.6 community fork](https://github.com/W4014/XinHeLianSheng-Pro2-Bridge/releases/tag/pro2-v4.5.2-mod.6). That work inspired the anti-deadzone and response curve controls in v4.5.0. The main project implements both controls independently in its existing input processing code.
+
+The fork also supports custom curve points and integrates a community-supplied Nintendo button layout mod for *SILENT HILL f*. Both are available in the fork only as of v4.5.0.
+
+### Projects and tools
 
 The Windows application and Bluetooth relay use or draw on the following projects. Their licenses are included in the source tree and distribution.
 

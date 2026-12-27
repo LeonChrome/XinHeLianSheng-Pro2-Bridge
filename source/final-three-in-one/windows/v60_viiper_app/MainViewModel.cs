@@ -3803,7 +3803,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             "tools",
             "viiper",
             "haptic-v0.8.0",
-            "viiper-haptic-pro1.exe");
+            "viiper-haptic-v4.5.1.exe");
         string? cursor = AppContext.BaseDirectory;
         for (int i = 0; i < 8 && !string.IsNullOrWhiteSpace(cursor); i++)
         {

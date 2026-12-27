@@ -26,6 +26,7 @@ type DualSense struct {
 	outputFunc            func(OutputState)
 	rawOutputFunc         func([]byte)
 	hapticAudioFunc       func([]byte)
+	feedbackGeneration    uint64
 	descriptor            usb.Descriptor
 	hapticEnabled         bool
 	audioStreaming        bool
@@ -180,13 +181,32 @@ func (d *DualSense) SetOutputCallback(f func(OutputState)) {
 func (d *DualSense) SetRawOutputCallback(f func([]byte)) {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
+	d.feedbackGeneration++
 	d.rawOutputFunc = f
 }
 
 func (d *DualSense) SetHapticAudioCallback(f func([]byte)) {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
+	d.feedbackGeneration++
 	d.hapticAudioFunc = f
+}
+
+// A replacement API stream can register before the old reader returns.
+// Install both routes atomically and only detach the pair we installed.
+func (d *DualSense) bindFeedback(hid, pcm func([]byte)) func() {
+	d.mtx.Lock()
+	d.feedbackGeneration++
+	gen := d.feedbackGeneration
+	d.rawOutputFunc, d.hapticAudioFunc = hid, pcm
+	d.mtx.Unlock()
+	return func() {
+		d.mtx.Lock()
+		defer d.mtx.Unlock()
+		if gen == d.feedbackGeneration {
+			d.rawOutputFunc, d.hapticAudioFunc = nil, nil
+		}
+	}
 }
 
 func (d *DualSense) UpdateInputState(state *InputState) {

@@ -25,6 +25,21 @@ internal static class Program
         Directory.CreateDirectory(output);
         try
         {
+            if (args.Contains("--feedback-only"))
+            {
+                PhysicalInputRegressionTests.RumbleWriteRecoveryAsync(Check).GetAwaiter().GetResult();
+                DualSenseFeedbackRoutingRegressionTests.Run(Check);
+                RumbleHoldAndPacingRegressionTests.Run(Check);
+                Ps5HapticsRegressionTests.Run(Check);
+                Console.WriteLine($"PASS: {checks} offline motor, HD and writer recovery assertions.");
+                return 0;
+            }
+            if (args.Contains("--feedback-recovery-only"))
+            {
+                FeedbackRecoveryRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
+                Console.WriteLine($"PASS: {checks} feedback stream recovery assertions (localhost).");
+                return 0;
+            }
             if (args.Contains("--quality-only"))
             {
                 TestReleasePackaging();
@@ -162,6 +177,7 @@ internal static class Program
             V29RegressionTests.Run(Check, output);
             Test45();
             PhysicalInputRegressionTests.RunAsync(Check, output).GetAwaiter().GetResult();
+            FeedbackRecoveryRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
             UnifiedConnectionsRegressionTests.Run(Check);
             BleCachedStartupRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
             BleFastConnectionRegressionTests.Run(Check);
@@ -337,11 +353,11 @@ internal static class Program
     private static void TestReleasePackaging()
     {
         var assembly = typeof(MainWindow).Assembly;
-        Check(assembly.GetName().Version == new Version(4,5,0,0), "v4.5.0 release assembly version");
-        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.5.0.0",
-            "v4.5.0 file version");
+        Check(assembly.GetName().Version == new Version(4,5,1,0), "v4.5.1 release assembly version");
+        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.5.1.0",
+            "v4.5.1 file version");
         Check(assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            is "4.5.0" or "4.5.0-ui-compatible", "v4.5.0 release metadata");
+            is "4.5.1" or "4.5.1-ui-compatible", "v4.5.1 release metadata");
         Check(Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,48,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,64,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(78,48,64),

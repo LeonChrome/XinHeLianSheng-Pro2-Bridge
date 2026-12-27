@@ -109,7 +109,8 @@ public sealed class Pro2RumbleOutputQueue
         return encoded;
     }
 
-    public void Enqueue(ReadOnlySpan<byte> data, bool native, long now, string source = "unknown", bool safetyStop = false)
+    public void Enqueue(ReadOnlySpan<byte> data, bool native, long now, string source = "unknown",
+        bool safetyStop = false, long stateRevision = 0)
     {
         lock (gate)
         {
@@ -157,7 +158,7 @@ public sealed class Pro2RumbleOutputQueue
                 DropAt(expendable >= 0 ? expendable : 0, expired: false);
             }
             pending.Add(new(data.ToArray(), native, now, safetyStop, Source: source,
-                GeneratedKind: safetyStop ? "encoding_stop" : "source"));
+                GeneratedKind: safetyStop ? "encoding_stop" : "source", StateRevision: stateRevision));
             MaximumDepth = Math.Max(MaximumDepth, pending.Count);
         }
     }
@@ -182,7 +183,8 @@ public sealed class Pro2RumbleOutputQueue
                 if (pending.Count == 0)
                 {
                     item = new(Pro2NativeRumbleEncoder.Neutralize(expired.Data), expired.Native, now, true,
-                        expired.StopRetryAttempt, expired.Source, GeneratedKind: "deadline_stop");
+                        expired.StopRetryAttempt, expired.Source, GeneratedKind: "deadline_stop",
+                        StateRevision: expired.StateRevision);
                     ExpiryStops++; policy = "deadline_stop";
                     return true;
                 }
@@ -245,7 +247,8 @@ public sealed class Pro2RumbleOutputQueue
             // One final neutral retry only, never a replayed failed impact and
             // never an unbounded retry chain. Writer re-arms because Count > 0.
             pending.Add(new(Pro2NativeRumbleEncoder.Neutralize(item.Data), item.Native,
-                completedTicks ?? Stopwatch.GetTimestamp(), true, 1, item.Source, GeneratedKind: "stop_retry"));
+                completedTicks ?? Stopwatch.GetTimestamp(), true, 1, item.Source, GeneratedKind: "stop_retry",
+                StateRevision: item.StateRevision));
             StopRetries++;
         }
     }
@@ -255,14 +258,14 @@ public sealed class Pro2RumbleOutputQueue
         lock(gate){int count=pending.Count;pending.Clear();SafetyDiscarded+=count;return count;}
     }
 
-    public bool StopForGainChange(long now)
+    public bool StopForGainChange(long now, long stateRevision = 0)
     {
         lock (gate)
         {
             if (!nativeMode.HasValue) return false;
             GainDiscarded += pending.Count; pending.Clear(); GainStops++;
             pending.Add(new(Pro2NativeRumbleEncoder.Neutralize(lastWritten), nativeMode.Value, now, true,
-                Source: lastSource, GeneratedKind: "gain_stop"));
+                Source: lastSource, GeneratedKind: "gain_stop", StateRevision: stateRevision));
             return true;
         }
     }
@@ -278,7 +281,7 @@ public sealed class Pro2RumbleOutputQueue
                 !Known(failed.Data) || Activity(failed.Data) == 0 || pending.Count != 0 ||
                 sourceFamily != Family(failed.Source)) return false;
             pending.Add(new(Pro2NativeRumbleEncoder.Neutralize(failed.Data), false, now, true,
-                Source: failed.Source, GeneratedKind: "transport_stop"));
+                Source: failed.Source, GeneratedKind: "transport_stop", StateRevision: failed.StateRevision));
             FailureStops++;
             return true;
         }

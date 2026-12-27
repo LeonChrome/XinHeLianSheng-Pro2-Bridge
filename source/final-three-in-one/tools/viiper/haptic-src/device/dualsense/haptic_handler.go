@@ -82,17 +82,15 @@ func (h *hapticHandler) StreamHandler() api.StreamHandlerFunc {
 			}
 		}
 
-		ds.SetRawOutputCallback(func(report []byte) {
+		unbind := ds.bindFeedback(func(report []byte) {
 			writeFrame(hapticFrameHIDOutput, report)
-		})
-		ds.SetHapticAudioCallback(func(pcm []byte) {
+		}, func(pcm []byte) {
 			// A physical adaptive UAC packet may contain 49 rather than 48
 			// four-channel frames. Preserve every whole sample frame without
 			// changing the existing 388-byte client transport.
 			forEachHapticPCMChunk(pcm, func(chunk []byte) { writeFrame(hapticFrameAudioPCM, chunk) })
 		})
-		defer ds.SetRawOutputCallback(nil)
-		defer ds.SetHapticAudioCallback(nil)
+		defer unbind()
 
 		buf := make([]byte, InputStateSize)
 		for {

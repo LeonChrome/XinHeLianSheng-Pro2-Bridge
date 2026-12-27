@@ -1174,13 +1174,11 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
 
     private async Task FeedbackLoopAsync(CancellationToken cancellationToken)
     {
-        DualSenseHapticRumbleScheduler? dualSenseScheduler =
-            profile.UsesDualSenseHaptics
-                ? new DualSenseHapticRumbleScheduler(Pro2QualityMode.HapticsEnabled)
-                : null;
-        Switch1RumbleStream? pro1Rumble = profile.Mode == ViiperVirtualMode.Pro1 ? new() : null;
-        ViiperDeviceStream? pro1Connection = null;
-        ulong frames = 0;
+        DualSenseHapticRumbleScheduler? dualSenseScheduler = null;
+        Switch1RumbleStream? pro1Rumble = null;
+        ViiperDeviceStream? feedbackConnection = null;
+        CancellationTokenSource? readLifetime = null;
+        bool lastQueuedActive = false;
         progress.Report("[QUALITY_PIPELINE] gyro_quality=" + Pro2QualityMode.GyroEnabled +
             " haptics_quality=" + Pro2QualityMode.HapticsEnabled +
             " native_pcm_supported=" + profile.UsesDualSenseHaptics +
@@ -1194,7 +1192,7 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
         string lastOutputState = "";
         HashSet<string> reportedSkipReasons = new(StringComparer.Ordinal);
         Task<byte[]>? pendingRead = null;
-        await using var idleWait = dualSenseScheduler == null ? null : new FeedbackIdleWait(TimeSpan.FromMilliseconds(40));
+        await using var idleWait = profile.UsesDualSenseHaptics ? new FeedbackIdleWait(TimeSpan.FromMilliseconds(40)) : null;
         long lastHapticTelemetry = Stopwatch.GetTimestamp();
         void QueueFeedbackStop(string source, bool idleOnly)
         {
@@ -1202,18 +1200,77 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
             bool needed = dualSenseScheduler != null && (idleOnly
                 ? dualSenseScheduler.TryStopIdle(out stop)
                 : dualSenseScheduler.TryStop(source, out stop));
+            if (!idleOnly && !needed && lastQueuedActive)
+            {
+                // Xbox holds and Switch rumble also belong to the retiring stream.
+                stop = Pro2OutputPacketMapper.BuildOrdinaryPacket(0, 0, source);
+                needed = true;
+            }
             if (!needed) return;
             Volatile.Write(ref feedbackSource, "触觉音频通道 · 待信号");
             bool queued = outputSink?.IsOutputReady == true &&
                 outputSink.TryWriteOutputPacket(stop, out _);
-            if (queued) Interlocked.Increment(ref feedbackQueued);
+            if (queued)
+            {
+                Interlocked.Increment(ref feedbackQueued);
+                lastQueuedActive = false;
+            }
             progress.Report("[HAPTIC_STOP] source=" + stop.Source + " queued=" + queued +
-                " " + dualSenseScheduler!.StateTelemetry);
+                " " + dualSenseScheduler?.StateTelemetry);
+        }
+
+        async ValueTask RetireFeedbackAsync(string source)
+        {
+            if (feedbackConnection == null) return;
+            QueueFeedbackStop(source, idleOnly: false);
+            Volatile.Write(ref feedbackSource, "等待游戏反馈");
+            // A timed-out idle wait keeps reading on the old socket. Observe its
+            // completion before switching ownership, even if disposal is delayed.
+            if (pendingRead != null)
+            {
+                readLifetime!.Cancel();
+                try { await pendingRead.ConfigureAwait(false); }
+                catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or System.IO.IOException
+                    or System.Net.Sockets.SocketException) { }
+                pendingRead = null;
+            }
+            readLifetime!.Dispose();
+            readLifetime = null;
+            feedbackConnection = null;
+            dualSenseScheduler = null;
+            pro1Rumble = null;
+            lastFeedbackSummaryByKind.Clear();
+            feedbackFramesByKind.Clear();
+            reportedSkipReasons.Clear();
+            lastOutputState = "";
         }
         try
         {
         while (!cancellationToken.IsCancellationRequested)
         {
+            ViiperDeviceStream? current = GetStream();
+            if (!ReferenceEquals(feedbackConnection, current))
+            {
+                await RetireFeedbackAsync("dualsense-feedback-stream-lost-stop").ConfigureAwait(false);
+                if (current != null)
+                {
+                    if (!ReferenceEquals(current, GetStream())) continue;
+                    feedbackConnection = current;
+                    readLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    if (profile.UsesDualSenseHaptics)
+                        dualSenseScheduler = new DualSenseHapticRumbleScheduler(Pro2QualityMode.HapticsEnabled);
+                    if (profile.Mode == ViiperVirtualMode.Pro1) pro1Rumble = new();
+                    progress.Report("[VIIPER] feedback stream bound mode=" + profile.Mode);
+                }
+            }
+            if (current == null)
+            {
+                // The input loop clears the stream while reopening it. Keep the
+                // sole feedback consumer alive until recovery or cancellation.
+                await Task.Delay(10, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
             // Check the PCM clock on every pass, even while LED/HID traffic is
             // continuous. Unrelated host messages must not postpone PCM stop.
             QueueFeedbackStop("dualsense-hd-idle-stop", idleOnly: true);
@@ -1223,40 +1280,26 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                 lastHapticTelemetry = Stopwatch.GetTimestamp();
                 progress.Report("[PS5_FEEDBACK_STATE] " + dualSenseScheduler.StateTelemetry);
             }
-            ViiperDeviceStream? current = GetStream();
-            if (current == null)
-            {
-                return;
-            }
-
-            if (pro1Rumble != null && !ReferenceEquals(pro1Connection, current))
-            {
-                pro1Connection = current;
-                pro1Rumble = new();
-            }
             byte[] feedback;
             try
             {
-                pendingRead ??= current.ReadExactAsync(profile.FeedbackSize, cancellationToken);
+                pendingRead ??= current.ReadExactAsync(profile.FeedbackSize, readLifetime!.Token);
                 if (dualSenseScheduler != null)
                 {
                     if (!await idleWait!.ReadReadyAsync(pendingRead, cancellationToken).ConfigureAwait(false))
                     {
-                        // Do not cancel or replace the outstanding read: otherwise
-                        // the next frame could be consumed by an abandoned task.
-                        QueueFeedbackStop("dualsense-hd-idle-stop", idleOnly: true);
+                        // Continue the same read only if this stream still owns it.
                         continue;
                     }
-                    feedback = await pendingRead.ConfigureAwait(false);
                 }
-                else
-                    feedback = await pendingRead.ConfigureAwait(false);
+                feedback = await pendingRead.ConfigureAwait(false);
                 pendingRead = null;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 pendingRead = null;
-                QueueFeedbackStop("dualsense-feedback-stream-lost-stop", idleOnly: false);
+                await RetireFeedbackAsync("dualsense-feedback-stream-lost-stop").ConfigureAwait(false);
+                if (!ReferenceEquals(current, GetStream())) continue;
                 if (await RecoverStreamAsync("feedback", current, ex, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
@@ -1264,7 +1307,7 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
 
                 throw;
             }
-            frames++;
+            if (!ReferenceEquals(current, GetStream())) continue;
             Pro2OutputPacket packet;
             string reason;
             bool mapped;
@@ -1351,8 +1394,18 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                 continue;
             }
 
-            if (outputSink.TryWriteOutputPacket(packet, out string error))
+            bool queued;
+            string error;
+            // Recovery may also begin during mapping or logging. Commit the
+            // non-blocking enqueue only while its originating stream is current.
+            lock (streamSync)
             {
+                if (cancellationToken.IsCancellationRequested || !ReferenceEquals(stream, current)) continue;
+                queued = outputSink.TryWriteOutputPacket(packet, out error);
+            }
+            if (queued)
+            {
+                lastQueuedActive = packet.Active;
                 writes++;
                 Interlocked.Increment(ref feedbackQueued);
                 string state = packet.Source + "/" + (packet.Active ? "active" : "neutral");
@@ -1380,7 +1433,7 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
         {
             // This loop is the sole owner of the scheduler: reset DSP/history
             // before recovery, mode replacement, shutdown or a cancelled read.
-            QueueFeedbackStop("dualsense-feedback-loop-stop", idleOnly: false);
+            await RetireFeedbackAsync("dualsense-feedback-loop-stop").ConfigureAwait(false);
         }
     }
 

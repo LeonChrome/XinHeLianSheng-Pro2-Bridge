@@ -75,6 +75,7 @@ internal static class PhysicalInputRegressionTests
             check(Pro1NfcProtocol.TryGetMcu(response,out byte type,out var data)&&Pro1NfcProtocol.TryGetTag(type,data,out var uid)&&uid.Length==7,"NFC handles native and padded transport lengths "+length);
         }
         await SourceLifecycleAsync(check);
+        await RumbleWriteRecoveryAsync(check);
         await PlayerLightsAsync(check);
         await MixedSlotsAsync(check);
         await NfcAsync(check,false);
@@ -373,13 +374,17 @@ internal static class PhysicalInputRegressionTests
     private sealed class FakeHid(NintendoInputKind kind):INintendoHidTransport
     {
         private readonly Channel<byte[]> incoming=Channel.CreateUnbounded<byte[]>();
+        public Exception? NextRumbleFailure;
         public ConcurrentQueue<byte[]> Writes=new();public byte RejectCommand;public bool EmulateNfc,WaitWithoutTag;private byte mcuMode=1,nfcState,chunk;private bool reading,tagSeen;
         public byte[] Uid=[4,1,2,3,4,5,6];
         public void Feed(byte[] p)=>incoming.Writer.TryWrite(p);
         public async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken token){var p=await incoming.Reader.ReadAsync(token);p.CopyTo(buffer);return p.Length;}
         public Task WriteAsync(ReadOnlyMemory<byte> memory,CancellationToken token)
         {
-            token.ThrowIfCancellationRequested();byte[] p=memory.ToArray();Writes.Enqueue(p);
+            token.ThrowIfCancellationRequested();byte[] p=memory.ToArray();
+            if(p[0]==2 && Interlocked.Exchange(ref NextRumbleFailure,null) is { } fault)
+                return Task.FromException(fault);
+            Writes.Enqueue(p);
             if(p[0]==0x80){if(p[1]!=4)Feed([0x81,p[1]]);return Task.CompletedTask;}
             if(p[0]==1)
             {
@@ -415,6 +420,40 @@ internal static class PhysicalInputRegressionTests
         }
         public ValueTask DisposeAsync(){incoming.Writer.TryComplete();return ValueTask.CompletedTask;}
     }
+    public static async Task RumbleWriteRecoveryAsync(Action<bool,string> check)
+    {
+        const NintendoInputKind kind=NintendoInputKind.Pro2Usb;
+        foreach(Exception fault in new Exception[]{new IOException("fixture IO"),new OperationCanceledException("fixture timeout"),
+            new TimeoutException("fixture timeout"),new ObjectDisposedException("fixture closed handle")})
+        {
+            var log=new ConcurrentQueue<string>();
+            var io=new FakeHid(kind);
+            using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            await using var source=new NintendoPhysicalInputSource(Device(kind,"rumble-fault-"+fault.GetType().Name),log.Enqueue);
+            await source.ConnectAsync(stop.Token,io,new FakeUsb(io));
+            var motor=Pro2OutputPacketMapper.BuildOrdinaryPacket(110,140,"dualsense-ordinary");
+            var off=Pro2OutputPacketMapper.BuildOrdinaryPacket(0,0,"dualsense-ordinary");
+            check(source.TryWriteOutputPacket(motor,out _),"USB starts motor before simulated fault");
+            await Until(()=>io.Writes.Any(p=>p[0]==2 && Pro2NativeRumbleEncoder.HasEffect(p)),stop.Token);
+            io.NextRumbleFailure=fault;
+            check(source.TryWriteOutputPacket(off,out _),"USB stop queued before simulated fault");
+            await Until(()=>log.Any(x=>x.Contains("[PHYSICAL_OUTPUT_ERROR]")),stop.Token);
+            if(fault is ObjectDisposedException)
+            {
+                await Until(()=>!source.IsOutputReady,stop.Token);
+                check(source.IsRunning && !source.TryWriteOutputPacket(motor,out _),"terminated USB writer refuses future feedback");
+                continue;
+            }
+            await Until(()=>log.Any(x=>x.Contains("[PHYSICAL_OUTPUT_STOP]")),stop.Token);
+            check(source.IsRunning && source.IsOutputReady && !Pro2NativeRumbleEncoder.HasEffect(io.Writes.Last(p=>p[0]==2)),
+                "transient USB failure neutralizes without losing input or restarting session "+fault.GetType().Name);
+            check(source.TryWriteOutputPacket(motor,out _),"USB accepts a fresh command");
+            await Until(()=>log.Any(x=>x.Contains("[PHYSICAL_OUTPUT_RECOVERED]")),stop.Token);
+            check(io.Writes.Count(p=>p[0]==2 && Pro2NativeRumbleEncoder.HasEffect(p))==2 &&
+                source.Status.StartsWith("已连接"),"USB physically writes fresh effect after recovery "+fault.GetType().Name);
+        }
+    }
+
     private static async Task PlayerLightsAsync(Action<bool,string> check)
     {
         var io=new FakeHid(NintendoInputKind.Pro2Usb);var commands=new FakeUsb(io);

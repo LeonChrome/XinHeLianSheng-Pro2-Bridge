@@ -37,7 +37,10 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
     private readonly SemaphoreSlim commandGate = new(1,1), nfcGate = new(1,1);
     private readonly SemaphoreSlim physicalOutputGate = new(1,1);
     private readonly CancellationTokenSource lifetime = new();
-    private readonly record struct PendingFeedback(Pro2OutputPacket Packet, long Revision);
+    private readonly record struct PendingFeedback(Pro2OutputPacket Packet, long Revision)
+    {
+        public long EnqueuedAt { get; } = Stopwatch.GetTimestamp();
+    }
     private readonly Channel<PendingFeedback> outputs = Channel.CreateBounded<PendingFeedback>(new BoundedChannelOptions(8)
         { SingleReader=false, SingleWriter=false, FullMode=BoundedChannelFullMode.DropOldest });
     private readonly Channel<byte[]> mcu = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(8)
@@ -72,7 +75,8 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
     public NintendoHidDevice Device => device;
     public bool IsRunning => running && (!nfcBusy || !device.IsPro1);
     public string Status => status;
-    public bool IsOutputReady => running && initialized && !nfcBusy && Volatile.Read(ref disposeStarted)==0;
+    public bool IsOutputReady => running && initialized && !nfcBusy && Volatile.Read(ref disposeStarted)==0 &&
+        Volatile.Read(ref outputTask) is { IsCompleted:false };
     public bool CanReadNfc => running && device.Kind==NintendoInputKind.Pro1Bluetooth && device.InputLength>=362;
     public string CapabilitySummary => device.IsPro1
         ? "Pro1：按键、摇杆、陀螺仪、震动；实体没有背键和 C 键。NFC："+
@@ -187,7 +191,7 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
                     ? "请唤醒手柄，确认 Windows 蓝牙中已连接后重试。"
                     : "请检查 USB 数据线后重新连接。" + LocalConnectionPreflight.SteamAdvice()));
             running=true; status="已连接 · "+device.Kind;
-            outputTask=Task.Run(()=>OutputLoopAsync(lifetime.Token));
+            Volatile.Write(ref outputTask,Task.Run(()=>OutputLoopAsync(lifetime.Token)));
             log("[PHYSICAL_INPUT_READY] "+MetricsSummary+" windows_native_transport="+(suppliedTransport==null)+" scope=current_connection_only");
         }
         catch { await DisposeAsync(); throw; }
@@ -326,19 +330,58 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
     public bool TryWriteOutputPacket(Pro2OutputPacket packet,out string error)
     {
         error="";
-        if(!IsOutputReady) { error=nfcBusy?"NFC 正在读取，震动暂停":"实体输入未连接"; return false; }
+        if(!IsOutputReady) { error=nfcBusy?"NFC 正在读取，震动暂停":running?"震动输出未就绪，请重新连接手柄":"实体输入未连接"; return false; }
         if(packet.Report.Length!=64||packet.Report[0]!=2) { error="不支持的震动报告格式"; return false; }
         if(!device.IsPro1 && Pro2NativeRumbleEncoder.IsEmptyPro1Update(packet)) return true;
         // The writer is bounded; record locally discarded feedback explicitly.
         lock(feedbackGate)
         {
+            if(!IsOutputReady) { error="震动输出未就绪"; return false; }
             while(outputs.Reader.Count>=7 && outputs.Reader.TryRead(out _)) Interlocked.Increment(ref outputSuperseded);
             hasFeedback=true;
-            return outputs.Writer.TryWrite(new(packet,feedbackRevision));
+            if(outputs.Writer.TryWrite(new(packet,feedbackRevision))) return true;
+            error="震动输出已关闭，请重新连接手柄";
+            return false;
         }
     }
+
+    private byte[] PhysicalStopReport()
+    {
+        byte seq=NextSequence();
+        if(device.IsPro1) return [0x10,seq,..Pro1PhysicalRumble.Neutral];
+        byte[] report=Pro2OutputPacketMapper.BuildOrdinaryPacket(0,0,"physical-stop").Report;
+        report[1]=report[17]=(byte)(0x50|seq);
+        return report;
+    }
+
+    // A per-write timeout cancels the HID transport's linked token, not the
+    // lifetime of this source. Never retry an effect that might have played.
+    private static bool TransientWriteError(Exception e,CancellationToken lifetimeToken) =>
+        !lifetimeToken.IsCancellationRequested && e is IOException or TimeoutException or OperationCanceledException;
+
+    private async Task TryNeutralAfterFailureAsync(CancellationToken token)
+    {
+        if(!IsOutputReady) return;
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(token);
+        stop.CancelAfter(TimeSpan.FromMilliseconds(100));
+        try
+        {
+            await transport!.WriteAsync(PhysicalStopReport(),stop.Token).ConfigureAwait(false);
+            Interlocked.Increment(ref outputWrites);
+            log("[PHYSICAL_OUTPUT_STOP] after_write_failure=true result=sent");
+        }
+        catch(Exception e) when(TransientWriteError(e,token))
+        {
+            Interlocked.Increment(ref outputFailures);
+            log("[PHYSICAL_OUTPUT_STOP] after_write_failure=true result=failed retry=false error="+e.GetType().Name);
+        }
+    }
+
     private async Task OutputLoopAsync(CancellationToken token)
     {
+        const string warning="输入已连接，震动写入失败，等待下一条反馈";
+        int failures=0;
+        string connectedStatus=status;
         try
         {
             await foreach(var pending in outputs.Reader.ReadAllAsync(token).ConfigureAwait(false))
@@ -351,10 +394,15 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
                 RumbleGainProfile gain;
                 lock(feedbackGate)
                 {
-                    if(pending.Revision!=feedbackRevision) { Interlocked.Increment(ref outputSuperseded); continue; }
+                    // A slow write can leave seconds-old effects in the queue.
+                    // Recover from fresh input only, retaining an explicit stop.
+                    if(pending.Revision!=feedbackRevision || (failures>0 && (outputs.Reader.Count!=0 ||
+                        (pending.Packet.Active && Stopwatch.GetElapsedTime(pending.EnqueuedAt).TotalMilliseconds>30))))
+                    { Interlocked.Increment(ref outputSuperseded); continue; }
                     gain=rumbleGain;
                 }
                 var packet=pending.Packet;
+                byte[] report;
                 if(device.IsPro1)
                 {
                     byte[] tones;
@@ -365,12 +413,11 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
                         log("[PHYSICAL_OUTPUT_REJECTED] "+e.Message+" action=neutral next_packets=continue");
                         tones=Pro1PhysicalRumble.Neutral;
                     }
-                    byte[] report=new byte[10]; report[0]=0x10; report[1]=NextSequence(); tones.CopyTo(report,2);
-                    await transport!.WriteAsync(report,token).ConfigureAwait(false);
+                    report=new byte[10]; report[0]=0x10; report[1]=NextSequence(); tones.CopyTo(report,2);
                 }
                 else
                 {
-                    byte[] report=new byte[64];
+                    report=new byte[64];
                     byte packetSequence=packet.PreserveNativePayload?(byte)0:NextSequence();
                     if(!Pro2NativeRumbleEncoder.TryEncodeUsb(packet,report,packetSequence,gain,out string error))
                     {
@@ -381,15 +428,45 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
                         Pro2NativeRumbleEncoder.Neutralize(packet.Report).CopyTo(report,0);
                         report[0]=0x02;
                     }
-                    await transport!.WriteAsync(report,token).ConfigureAwait(false);
                 }
-                Interlocked.Increment(ref outputWrites);
+                try
+                {
+                    await transport!.WriteAsync(report,token).ConfigureAwait(false);
+                    Interlocked.Increment(ref outputWrites);
+                    if(failures>0)
+                    {
+                        Interlocked.CompareExchange(ref status,connectedStatus,warning);
+                        log($"[PHYSICAL_OUTPUT_RECOVERED] kind={device.Kind} failures={failures} source={packet.Source}");
+                        failures=0;
+                    }
+                }
+                catch(Exception e) when(TransientWriteError(e,token))
+                {
+                    Interlocked.Increment(ref outputFailures);
+                    failures++;
+                    if(failures==1 || failures%20==0)
+                        log($"[PHYSICAL_OUTPUT_ERROR] kind={device.Kind} source={packet.Source} consecutive={failures} next_packets=continue error={e.GetType().Name} {e.Message}");
+                    if(failures==1)
+                    {
+                        Interlocked.CompareExchange(ref status,warning,connectedStatus);
+                        await TryNeutralAfterFailureAsync(token).ConfigureAwait(false);
+                    }
+                }
                 }
                 finally { physicalOutputGate.Release(); }
+                // Keep the input loop and NFC responsive even if every HID
+                // write fails immediately. No feedback means no further I/O.
+                if(failures>1) await Task.Delay(100,token).ConfigureAwait(false);
             }
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested) { }
-        catch(Exception e) { Interlocked.Increment(ref outputFailures); log("[PHYSICAL_OUTPUT_ERROR] "+e); status="输入已连接，震动写入失败："+e.Message; }
+        catch(Exception e)
+        {
+            Interlocked.Increment(ref outputFailures);
+            log("[PHYSICAL_OUTPUT_ERROR] next_packets=disabled "+e);
+            if(running && Volatile.Read(ref disposeStarted)==0) status="输入已连接，震动输出已停止，请重新连接手柄";
+        }
+        finally { outputs.Writer.TryComplete(); }
     }
     public async ValueTask DisposeAsync()
     {
@@ -404,15 +481,7 @@ public sealed partial class NintendoPhysicalInputSource : IGamepadInputSource, I
                 await physicalOutputGate.WaitAsync(stop.Token);
                 try
                 {
-                    byte sequence=NextSequence();
-                    byte[] report;
-                    if(device.IsPro1) report=[0x10,sequence,..Pro1PhysicalRumble.Neutral];
-                    else
-                    {
-                        report=Pro2OutputPacketMapper.BuildOrdinaryPacket(0,0,"physical-dispose").Report;
-                        report[1]=report[17]=(byte)(0x50|sequence);
-                    }
-                    await transport.WriteAsync(report,stop.Token);
+                    await transport.WriteAsync(PhysicalStopReport(),stop.Token);
                 }
                 finally { physicalOutputGate.Release(); }
             }

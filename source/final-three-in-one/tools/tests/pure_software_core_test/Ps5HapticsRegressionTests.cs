@@ -8,6 +8,7 @@ internal static class Ps5HapticsRegressionTests
     public static void Run(Action<bool, string> check)
     {
         IdleAndTransitions(check);
+        AudioAfterMotorStop(check);
         PartialHidUpdates(check);
         SpectralRange(check);
     }
@@ -103,6 +104,51 @@ internal static class Ps5HapticsRegressionTests
         var startedAtZero = new DualSenseHapticRumbleScheduler(true, () => 0);
         startedAtZero.TryProcess(Wire(DualSenseHapticFrameKind.AudioPcm, Wave(0, 48, 160, 10000)), out _, out _, out _);
         check(startedAtZero.AudioAgeMilliseconds == 0, "zero monotonic clock value is a valid PCM timestamp");
+    }
+
+    private static void AudioAfterMotorStop(Action<bool,string> check)
+    {
+        foreach (bool quality in new[] { false,true })
+        foreach (bool enhanced in new[] { false,true })
+        {
+            long now=0;
+            var scheduler=new DualSenseHapticRumbleScheduler(quality,()=>now);
+            byte[] Motor(byte level,bool select=false)
+            {
+                byte[] hid=Hid((byte)((enhanced ? 0 : 1) | (select ? 2 : 0)),level,level);
+                if(enhanced) hid[4+39]=4;
+                return hid;
+            }
+            bool Process(byte[] frame)=>scheduler.TryProcess(frame,out var packet,out _,out _) && packet.Active;
+            byte[] Pcm(int n)=>Wire(DualSenseHapticFrameKind.AudioPcm,Wave(n*48,48,160,12000));
+            check(Process(Motor(120)), "motor start before HD handoff");
+            now=Stopwatch.Frequency;
+            var volume=Hid(0x70);
+            check(!Process(volume) && scheduler.CompatibilityMode && !Process(Pcm(0)),
+                "gain and LED packet cannot cancel held motor; PCM cannot steal it");
+            check(!Process(Motor(0)) && scheduler.CompatibilityMode,"ordinary zero requests stop");
+            now+=Stopwatch.Frequency/10;
+            check(!Process(Pcm(1)) && scheduler.CompatibilityMode,"old PCM tail cannot restart haptics");
+            now+=Stopwatch.Frequency/10;
+            var speaker=new byte[384];
+            for(int j=0;j<speaker.Length;j+=8) speaker[j+1]=127;
+            check(!Process(Wire(DualSenseHapticFrameKind.AudioPcm,speaker)) &&
+                !Process(Wire(DualSenseHapticFrameKind.AudioPcm,new byte[7])) &&
+                scheduler.CompatibilityMode && scheduler.AudioResumes==0,"speaker audio and malformed PCM cannot restart HD");
+            bool active=false;
+            for(int n=0;n<90;n++) active|=Process(Pcm(n));
+            check(active && scheduler.NativeOutputActive && scheduler.AudioResumes==1 && !scheduler.CompatibilityMode,
+                "fresh actuator samples resume HD after emulation-only motor stop");
+            check(!Process(Motor(0,true)) && !scheduler.NativeOutputActive,"explicit selection stops HD");
+            now+=Stopwatch.Frequency*10;
+            for(int n=0;n<90;n++) check(!Process(Pcm(n)),"host disabled audio haptics");
+            check(scheduler.BlockedActuatorFrames==92 && scheduler.AudioResumes==1,
+                "blocked PCM telemetry distinguishes silent speaker traffic");
+            check(!Process(AudioMode()) && !scheduler.CompatibilityMode,"explicit reset re-enables HD");
+            for(int n=0;n<90;n++) Process(Pcm(n));
+            check(scheduler.NativeOutputActive && Process(Motor(160)) && !scheduler.NativeOutputActive,
+                "HD resumes then yields immediately to new motor command");
+        }
     }
 
     private static void PartialHidUpdates(Action<bool, string> check)

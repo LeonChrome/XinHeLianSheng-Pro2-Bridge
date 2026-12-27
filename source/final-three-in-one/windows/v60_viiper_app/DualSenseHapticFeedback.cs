@@ -63,12 +63,18 @@ public sealed class DualSenseHapticRumbleScheduler
     private bool hasAudioTimestamp;
     private bool nativeOutputActive;
     private bool ordinaryOutputActive;
+    // Only an emulation-only motor stop (no HapticsSelect) permits returning
+    // to PCM implicitly. An explicit selection stays in force on this stream.
+    private bool allowAudioResume;
+    private long ordinaryStopTicks;
     public bool CompatibilityMode => compatibilityMode;
     public bool HasNativeAudio { get; private set; }
     public bool NativeOutputActive => nativeOutputActive;
     public long AudioFrames { get; private set; }
     public long HidFrames { get; private set; }
     public long BlockedAudioFrames { get; private set; }
+    public long BlockedActuatorFrames { get; private set; }
+    public long AudioResumes { get; private set; }
     public long PreservedPartialHidUpdates { get; private set; }
     public long IdleStops { get; private set; }
     public long ForcedStops { get; private set; }
@@ -79,7 +85,9 @@ public sealed class DualSenseHapticRumbleScheduler
         " pcm_age_ms=" + AudioAgeMilliseconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) +
         " pcm_active=" + nativeOutputActive + " ordinary_active=" + ordinaryOutputActive +
         " idle_stops=" + IdleStops + " forced_stops=" + ForcedStops +
-        " partial_hid_preserved=" + PreservedPartialHidUpdates;
+        " partial_hid_preserved=" + PreservedPartialHidUpdates +
+        " blocked_actuator_pcm=" + BlockedActuatorFrames + " pcm_resumes=" + AudioResumes +
+        " pcm_resume_eligible=" + allowAudioResume;
 
     public bool TryStopIdle(out Pro2OutputPacket packet)
     {
@@ -104,9 +112,20 @@ public sealed class DualSenseHapticRumbleScheduler
     private void ClearOutputState()
     {
         nativeOutputActive = ordinaryOutputActive = false;
+        allowAudioResume = false;
         hasAudioTimestamp = false;
         lastAudioTicks = 0;
         audioProcessor.ResetOutputState();
+    }
+
+    private static bool HasActuatorSignal(ReadOnlySpan<byte> pcm)
+    {
+        if (pcm.Length % 8 != 0) return false;
+        for (int offset = 4; offset < pcm.Length; offset += 8)
+            if (Math.Abs((int)BinaryPrimitives.ReadInt16LittleEndian(pcm[offset..])) >= 64 ||
+                Math.Abs((int)BinaryPrimitives.ReadInt16LittleEndian(pcm[(offset + 2)..])) >= 64)
+                return true;
+        return false;
     }
 
     public bool TryProcess(
@@ -138,14 +157,25 @@ public sealed class DualSenseHapticRumbleScheduler
         }
         if (kind == DualSenseHapticFrameKind.AudioPcm)
         {
-            summary = "DualSense HD audio: bytes=" + payload.Length +
-                      " host_mode=" + (compatibilityMode ? "compatibility" : "audio_haptics");
             if (compatibilityMode)
             {
-                BlockedAudioFrames++;
-                reason = "HD audio blocked while DualSense compatibility vibration is selected";
-                return false;
+                bool actuators = HasActuatorSignal(payload);
+                if (!allowAudioResume || ordinaryOutputActive || !actuators ||
+                    Stopwatch.GetElapsedTime(ordinaryStopTicks, timestamp()).TotalMilliseconds < 120)
+                {
+                    BlockedAudioFrames++;
+                    if (actuators) BlockedActuatorFrames++;
+                    summary = "DualSense HD audio: bytes=" + payload.Length + " host_mode=compatibility";
+                    reason = "HD audio blocked while DualSense compatibility vibration is selected";
+                    return false;
+                }
+                // Drop the old PCM tail. Feed only current channel 3/4 samples
+                // through the normal spectral threshold and startup window.
+                ClearOutputState();
+                compatibilityMode = false;
+                AudioResumes++;
             }
+            summary = "DualSense HD audio: bytes=" + payload.Length + " host_mode=audio_haptics";
 
             if (payload.Length > 0 && payload.Length % 8 == 0)
             {
@@ -199,9 +229,11 @@ public sealed class DualSenseHapticRumbleScheduler
         // trigger reports with no vibration bits and zero motor fields.
         // Keep all-zero output semantics unchanged: SDL deliberately clears
         // the emulated-rumble bits to restore audio haptics / stop rumble.
+        // Headphone, speaker and mic gain bits (0x10/20/40) may accompany
+        // LED or trigger updates. Do not treat them as a motor release.
         bool unrelatedPartialUpdate = !selectedCompatibility &&
-            ((validFlag0 & 0x0c) != 0 || (validFlag1 & 0x1f) != 0 || (validFlag2 & 0x03) != 0) &&
-            (validFlag0 & ~0x0c) == 0 && (validFlag1 & ~0x1d) == 0 &&
+            (validFlag0 | validFlag1 | validFlag2) != 0 &&
+            (validFlag0 & ~0x7c) == 0 && (validFlag1 & ~0x1d) == 0 &&
             (validFlag2 & ~0x03) == 0;
         if (unrelatedPartialUpdate)
         {
@@ -237,6 +269,8 @@ public sealed class DualSenseHapticRumbleScheduler
                 strong,
                 "dualsense-ordinary");
             ordinaryOutputActive = packet.Active;
+            allowAudioResume = !hapticsSelect && weak == 0 && strong == 0;
+            if (allowAudioResume) ordinaryStopTicks = timestamp();
             return true;
         }
 

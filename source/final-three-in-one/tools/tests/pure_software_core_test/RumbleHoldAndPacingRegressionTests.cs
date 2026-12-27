@@ -59,6 +59,7 @@ internal static class RumbleHoldAndPacingRegressionTests
             var expiry = new Pro2QueuedRumble(neutral, false, Tick(2), true, Source: source, GeneratedKind: "deadline_stop");
             hold.Written(expiry, true, Tick(3));
             check(!hold.Active, source + " generated deadline neutral cannot leave active hold armed");
+            DelayedWriteCompletion(source, check);
         }
         foreach (var excluded in new[] { "ns2pro-hd", "switch1-hd-converted", "dualsense-hd-audio", "raw02", "dualsense-hd-transition-stop" })
         {
@@ -81,6 +82,71 @@ internal static class RumbleHoldAndPacingRegressionTests
         QueueDeadline(check);
         Metrics(check);
         StartClockAndWake(check);
+    }
+
+    private static void DelayedWriteCompletion(string source, Action<bool, string> check)
+    {
+        foreach (string kind in new[] { "source", "refresh", "gain_stop", "deadline_stop",
+                                         "transport_stop", "stop_retry", "encoding_stop" })
+        foreach (bool success in new[] { true, false })
+        {
+            var hold = new OrdinaryRumbleHoldState();
+            var queue = new Pro2RumbleOutputQueue();
+            string label = $"{source} delayed {kind} success={success}";
+            void Post(byte amplitude, int ms, bool valid = true)
+            {
+                byte[] packet = Packet(amplitude);
+                hold.Observe(packet, source, false, valid);
+                queue.Enqueue(packet, false, Tick(ms), source, safetyStop: !valid, stateRevision: hold.Revision);
+            }
+            Pro2QueuedRumble Take(int ms) => queue.TryDequeue(Tick(ms), out var item)
+                ? item! : throw new InvalidOperationException(label + " expected pending write");
+            void Complete(Pro2QueuedRumble item, bool ok, int ms)
+            {
+                queue.MarkWriteResult(item, ok, Tick(ms));
+                hold.Written(item, ok, Tick(ms));
+                if (!ok) queue.TryEnqueueFailureStop(item, Tick(ms));
+            }
+
+            Post(150, 0);
+            var first = Take(1);
+            Pro2QueuedRumble stale;
+            if (kind == "source") stale = first;
+            else if (kind == "refresh")
+            {
+                Complete(first, true, 2);
+                if (!hold.TryCreate(Tick(15), false, 4, out var refresh))
+                    throw new InvalidOperationException(label + " expected refresh");
+                stale = refresh!;
+            }
+            else
+            {
+                Complete(first, kind is not ("transport_stop" or "stop_retry"), 2);
+                if (kind == "gain_stop")
+                {
+                    hold.Invalidate();
+                    queue.StopForGainChange(Tick(3), hold.Revision);
+                }
+                if (kind == "deadline_stop") Post(150, 3);
+                if (kind == "encoding_stop") Post(0, 3, valid: false);
+                if (kind == "stop_retry") Complete(Take(10), false, 11);
+                stale = Take(35);
+            }
+            check(stale.GeneratedKind == kind && stale.StateRevision != 0, label + " keeps its original revision");
+
+            // An identical new command arrives while the old write is in flight.
+            Post(150, 36);
+            Complete(stale, success, 37);
+            check(hold.Active && double.IsPositiveInfinity(hold.MillisecondsUntilDue(Tick(37))),
+                label + " cannot disarm or prematurely arm the newer state");
+            Complete(Take(43), true, 44);
+            check(hold.TryCreate(Tick(56), false, 5, out var current), label + " fresh long effect refreshes");
+            Post(0, 57);
+            if (current != null) Complete(current, true, 58);
+            Complete(Take(65), true, 66);
+            check(!hold.Active && !hold.TryCreate(Tick(100), false, 6, out _) && queue.Count == 0,
+                label + " late refresh cannot resurrect an explicit stop");
+        }
     }
 
     private static void QueueDeadline(Action<bool, string> check)

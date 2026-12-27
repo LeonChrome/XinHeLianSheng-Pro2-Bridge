@@ -12,7 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 APP = "source/final-three-in-one/"
 PROJECT = [
     "README.md", "LICENSE", "NOTICE.md", "ACKNOWLEDGEMENTS.md", "global.json",
-    "docs/RELEASE-v4.0.md", "docs/RELEASE-v4.4.0.md", "docs/RELEASE-v4.5.0.md",
+    "docs/RELEASE-v4.0.md", "docs/RELEASE-v4.4.0.md", "docs/RELEASE-v4.5.0.md", "docs/RELEASE-v4.5.1.md",
     "docs/images/v4.4-home.png", "docs/images/v4.4-hd-rumble.png", "docs/images/v4.5-discovery.png",
     "docs/physical-inputs.md", "docs/physical-inputs.en.md", APP + "README.md", APP + "README.en.md",
     APP + "LICENSE", APP + "windows/v60_viiper_app",
@@ -20,7 +20,7 @@ PROJECT = [
     APP + "tools/tests/Test-TrayBehavior.ps1",
     APP + "tools/viiper/haptic-src", APP + "tools/usbip-win2/v0.9.7.7",
     APP + "tools/viiper/haptic-v0.8.0/LICENSE.txt",
-    APP + "tools/viiper/haptic-v0.8.0/viiper-haptic-v2.8.exe",
+    APP + "tools/viiper/haptic-v0.8.0/viiper-haptic-v4.5.1.exe",
 ]
 STACK_COMMIT = "e38553977a25fb0b55b383c72c289be0975f422c"
 BTKEY_COMMIT = "4b49cb955d08dc80a82673083fc0463cbc0c2540"

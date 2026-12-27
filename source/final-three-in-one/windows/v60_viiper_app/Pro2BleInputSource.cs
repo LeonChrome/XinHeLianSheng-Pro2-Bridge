@@ -506,7 +506,7 @@ public sealed partial class Pro2BleInputSource :
             if (old.SameOutput(profile)) return;
             ordinaryRumbleHold.Invalidate();
             if (rumbleWriterTask is { IsCompleted: false } && rumbleSignal != null &&
-                rumbleQueue.StopForGainChange(Stopwatch.GetTimestamp()))
+                rumbleQueue.StopForGainChange(Stopwatch.GetTimestamp(), ordinaryRumbleHold.Revision))
             {
                 rumbleQueuedCount++;
                 try { rumbleSignal.Release(); } catch (SemaphoreFullException) { }
@@ -1257,6 +1257,7 @@ public sealed partial class Pro2BleInputSource :
                 {
                     encoded = rumbleQueue.TryEnqueueNative(report, rumbleGain,
                         received, out packet, out error, source);
+                    ordinaryRumbleHold.Invalidate();
                 }
                 else
                 {
@@ -1269,9 +1270,10 @@ public sealed partial class Pro2BleInputSource :
                         rumbleFailureCount++;
                         error += "; safety_stop_queued=true";
                     }
-                    rumbleQueue.Enqueue(packet, false, received, source, safetyStop: !encoded);
+                    ordinaryRumbleHold.Observe(packet, source, native, encoded);
+                    rumbleQueue.Enqueue(packet, false, received, source, safetyStop: !encoded,
+                        stateRevision: ordinaryRumbleHold.Revision);
                 }
-                ordinaryRumbleHold.Observe(packet, source, native, encoded);
                 rumbleQueuedCount++;
                 rumbleCoalescedCount = (uint)(rumbleQueue.Replaced + rumbleQueue.AdaptiveDropped);
                 if (native)

@@ -42,6 +42,11 @@ public sealed class OrdinaryRumbleHoldState
 
     public void Written(Pro2QueuedRumble item, bool success, long now, long? writeStarted = null)
     {
+        // The producer can accept another command while GATT is pending. A
+        // previous gain/deadline stop, or even an identical start, must not
+        // cancel or arm the newer hold. Native packets never own this state.
+        // Revision 0 is reserved for callers without a tracked source queue.
+        if (item.Native || (item.StateRevision != 0 && item.StateRevision != revision)) return;
         if (item.GeneratedKind is not "source" and not "refresh") { Invalidate(); return; }
         if (!success)
         {

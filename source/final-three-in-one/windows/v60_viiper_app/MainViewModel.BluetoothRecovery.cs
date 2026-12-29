@@ -68,8 +68,6 @@ public sealed partial class MainViewModel
         }
         SetBluetoothRestartStatus("所选蓝牙已重新启用，正在按原槽位恢复；真实输入和频率将重新验收。");
         foreach(var slot in pro2Slots)slot.Enabled=(launch.SlotMask&(1<<(slot.Index-1)))!=0;
-        startupAutomationActive=true;startupAutomationPaused=false;startupAutomationNoticeSent=false;
-        startupAutomationDeadlineUtc=DateTimeOffset.UtcNow.AddMinutes(5);
-        await RunExclusiveAsync("蓝牙恢复后重新连接",ConnectEnabledControllerSlotsAsync,isStartupAutomationOperation:true);
+        await RestoreSavedSlotsAsync(afterRadioRecovery: true);
     }
 }

@@ -145,12 +145,16 @@ public sealed partial class MainViewModel
                 ? new(VirtualOutputStateText, VirtualOutputSummary, "实体输入保持连接。" + VirtualOutputDetail)
                 : new(physical.IsRunning ? "已连接" : "输入离线", physical.IsRunning ? "手柄已连接 · " + physical.Device.Kind : "实体输入已断开 · " + physical.Device.Kind,
                     physical.IsRunning ? "按实体 HID 输入转发；USB 与传统蓝牙不使用 Pro2 BLE 参数。" : "点击重新连接，保留之前的实体输入方式。")
+            : (IsPrimarySleeping || WaitingForHostWake(pro2Slots[0])) && AutoSleepState(1).ListenerUnavailable
+            ? new("正在重试", "蓝牙监听暂不可用", "请确认 Windows 蓝牙已打开，助手会自动重试。")
+            : WaitingForHostWake(pro2Slots[0]) && !inputSource.IsTransportConnected
+            ? new("等待唤醒", "主机模式 · 等待上次手柄", "按任意键唤醒。若这只手柄从未在本机自动休眠，请按配对键开启广播。")
             : IsPrimarySleeping && !inputSource.IsTransportConnected
             ? new("已休眠", "手柄已休眠，按任意键唤醒", "闲置达到设定时间后已让手柄关灯省电；按手柄任意键会自动重连，虚拟手柄保持在线。")
             : inputSource.IsTransportConnected && HasVirtualOutputWarning
             ? new(VirtualOutputStateText, VirtualOutputSummary, "实体蓝牙保持连接。" + VirtualOutputDetail)
             : Pro2ConnectionPresentation.Create(inputSource.ConnectionPhase,
-            inputSource.IsTransportConnected, Running && (pro2Slots[0].VirtualDeviceRunning || !pro2Slots.Skip(1).Any(s => s.VirtualDeviceRunning)), Busy, AutoReconnectEnabled, inputSource.IsGameplayReady);
+            inputSource.IsTransportConnected, Running && (pro2Slots[0].VirtualDeviceRunning || !pro2Slots.Skip(1).Any(s => s.VirtualDeviceRunning)), Busy, AutoReconnectEnabled || pro2Slots[0].AutoReconnectEnabled, inputSource.IsGameplayReady);
     public string CompactConnectionTitle => ConnectionPresentation.Title;
     public string CompactConnectionHint => ConnectionPresentation.Hint;
     private bool ResumePausedPrimary => PrimaryPhysical == null && pro2Slots[0].VirtualDeviceRunning && !inputSource.IsRunning && !pro2Slots[0].AutoReconnectEnabled && !AutoReconnectEnabled && !IsPrimarySleeping && !HasVirtualOutputWarning;

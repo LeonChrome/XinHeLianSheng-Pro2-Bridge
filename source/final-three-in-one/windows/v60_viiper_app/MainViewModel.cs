@@ -395,6 +395,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
             OnPropertyChanged();
             OnPropertyChanged(nameof(StartupAutomationSummary));
+            OnPropertyChanged(nameof(HostModeDelaySummary));
         }
     }
 
@@ -414,6 +415,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             AppendLog("[STARTUP] auto_reconnect_on_startup=" + value);
             OnPropertyChanged();
             OnPropertyChanged(nameof(StartupAutomationSummary));
+            OnPropertyChanged(nameof(HostModeDelaySummary));
         }
     }
 
@@ -1482,19 +1484,40 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         {
             return;
         }
+        await RestoreSavedSlotsAsync(afterRadioRecovery: false);
+    }
 
-        startupAutomationActive = true;
+    private async Task RestoreSavedSlotsAsync(bool afterRadioRecovery)
+    {
+        // Known local BLE slots have an independent, passive wake guard.
+        // Only ordinary discovery spends the five-minute startup budget.
+        var restore = pro2Slots.Select(slot => HostResumeTarget(slot)).ToArray();
+        startupAutomationActive = pro2Slots.Any(s => s.Enabled && restore[s.Index - 1].Length == 0);
         startupAutomationPaused = false;
         startupAutomationNoticeSent = false;
-        startupAutomationDeadlineUtc = DateTimeOffset.UtcNow.AddMinutes(5);
+        startupAutomationDeadlineUtc = startupAutomationActive ? DateTimeOffset.UtcNow.AddMinutes(5) : null;
         OnPropertyChanged(nameof(StartupAutomationSummary));
         AppendLog("[STARTUP_AUTO] begin mode=" + ModeKey(selectedMode) +
-                  " label=\"" + SelectedModeLabel + "\" deadline_seconds=300");
-        RequestUserNotification(
-            "PRO2 手柄助手自动启动",
-            "正在按各槽位保存的连接方式和游戏输出恢复手柄。未连接的槽位可在“管理手柄”查看提示。");
-
-        await RunExclusiveAsync("启动自动进入游戏", ConnectEnabledControllerSlotsAsync, isStartupAutomationOperation: true);
+                  " label=\"" + SelectedModeLabel + "\" discovery_budget_s=300 host_listeners=" +
+                  restore.Count(address => address.Length > 0));
+        if (!afterRadioRecovery)
+            RequestUserNotification("PRO2 手柄助手已启动",
+                restore.Any(address => address.Length > 0) ? "主机模式 · 等待上次手柄唤醒。" :
+                    "正在按上次的设置连接手柄。");
+        await RunExclusiveAsync(afterRadioRecovery ? "蓝牙恢复后重新连接" : "启动自动进入游戏", async token =>
+        {
+            // Arm every listener before a slower USB or discovery operation
+            // can occupy the connection gate. No virtual output before FD2.
+            foreach (var slot in pro2Slots.Where(s => restore[s.Index - 1].Length > 0))
+            {
+                var address = restore[slot.Index - 1];
+                AutoSleepState(slot.Index).ResumeAddress = address;
+                AppendLog("[PRO2_HOST_RESUME] slot=" + slot.Index +
+                    " saved_target=true passive=true timeout=none pairing_write=false");
+                StartBleSlotGuard(slot);
+            }
+            await ConnectEnabledControllerSlotsAsync(token, restore);
+        }, isStartupAutomationOperation: true);
     }
 
     private async Task TryConnectPro2InputOnceAsync(CancellationToken cancellationToken)
@@ -1509,19 +1532,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         {
             Pro2ControllerSlot primarySlot = pro2Slots[0];
             await hostResumeGate.WaitAsync(cancellationToken);
-            IReadOnlySet<string> preferred = PrimaryPreferredAddresses(primarySlot);
-            bool onlyPreferred = !string.IsNullOrWhiteSpace(manualReconnectAddress) || startupAutomationActive && preferred.Count > 0;
-            if ((manualReconnectTarget ?? DiscoveredBleTarget(primarySlot)) is { } primaryTarget)
-                await inputSource.StartManualAsync(primaryTarget, ConnectedPro2AddressesExcept(primarySlot),
-                    ResolveStickCalibration, progress, cancellationToken);
-            else await inputSource.StartAsync(
-                progress,
-                ConnectedPro2AddressesExcept(primarySlot),
-                preferred,
-                onlyPreferred,
-                ResolveStickCalibration,
-                cancellationToken,
-                wakeAdvertisement: TakeWakeAdvertisement(primarySlot));
+            await ConnectSlotTargetAsync(primarySlot, progress, cancellationToken);
         }
         finally
         {
@@ -1962,6 +1973,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         }
 
         slot.Enabled = true;
+        if (AutoSleepState(slot.Index).ResumeAddress.Length > 0 && slot.IsBleInputSelected &&
+            slot.PhysicalInput == null && !slot.InputSource.IsGameplayReady)
+        {
+            StartBleSlotGuard(slot);
+            return;
+        }
         if(slot.PhysicalInput==null && slot.IsPhysicalInputSelected) { await ConnectConfiguredSlotAsync(slot,cancellationToken); return; }
         if (slot.PhysicalInput != null)
         {
@@ -2069,7 +2086,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
                 if (live)
                 {
                     slot.InputSource.RecheckLiveRate();
-                    if(!slot.VirtualDeviceRunning) QueueSlotOutputResume(slot);
                     RecordWakeRateOutcome(slot);
                     failedAttemptStreak = 0;
                     slot.RefreshFromSource();
@@ -2078,12 +2094,16 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
                     if (!previouslyLive)
                     {
                         previouslyLive = true;
+                        // A failed virtual output in the previous physical session
+                        // must not suppress the next real wake under the same guard.
+                        attemptedSlotOutputs.TryRemove(slot.Index, out _);
                         OnAutoSleepLiveSessionStarted(slot, slot.InputSource);
                         AppendLog("[SLOT_MULTI] slot=" + slot.Index +
                                   " live address=" + slot.ConnectedAddress);
                         UpdateMultiSlotInputStatus();
                     }
 
+                    if(!slot.VirtualDeviceRunning) QueueSlotOutputResume(slot);
                     if (await TryEnterAutoSleepAsync(slot, slot.InputSource, cancellationToken))
                     {
                         previouslyLive = false;
@@ -2195,6 +2215,26 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    // Called under bleOperationGate. Never use a stale manual scan in preference
+    // to a fresh wake from the same controller, or wake a different slot.
+    private async Task ConnectSlotTargetAsync(Pro2ControllerSlot slot, IProgress<string> progress, CancellationToken token)
+    {
+        var excluded = ConnectedPro2AddressesExcept(slot);
+        AppendLog("[SLOT_ADDRESS_GUARD] slot=" + slot.Index + " excluded=" + string.Join(",", excluded) + " snapshot=inside_connection_gate");
+        var requested = (slot.Index == 1 ? manualReconnectTarget : null) ?? DiscoveredBleTarget(slot);
+        var preferred = slot.Index == 1 ? PrimaryPreferredAddresses(slot) : PreferredAddressSetForSlot(slot);
+        var wake = TakeWakeAdvertisement(slot);
+        bool onlyPreferred = preferred.Count > 0 && (requested != null || startupAutomationActive ||
+            AutoSleepEnabled && IsLocalOutput || wake != null);
+        if (wake != null && (!preferred.Contains(wake.Candidate.AddressText) ||
+            excluded.Contains(wake.Candidate.AddressText))) wake = null;
+        if (requested != null && wake == null)
+            await slot.InputSource.StartManualAsync(requested, excluded, ResolveStickCalibration, progress, token);
+        else
+            await slot.InputSource.StartAsync(progress, excluded, preferred, onlyPreferred,
+                ResolveStickCalibration, token, wakeAdvertisement: wake);
+    }
+
     private async Task TryConnectPro2SlotOnceAsync(
         Pro2ControllerSlot slot,
         CancellationToken cancellationToken)
@@ -2206,22 +2246,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         try
         {
             await hostResumeGate.WaitAsync(cancellationToken);
-            var excluded = ConnectedPro2AddressesExcept(slot);
-            AppendLog("[SLOT_ADDRESS_GUARD] slot=" + slot.Index + " excluded=" + string.Join(",", excluded) + " snapshot=inside_connection_gate");
-            IReadOnlySet<string> preferred = slot.Index == 1 ? PrimaryPreferredAddresses(slot) : PreferredAddressSetForSlot(slot);
-            bool onlyPreferred = slot.Index == 1 && !string.IsNullOrWhiteSpace(manualReconnectAddress) ||
-                startupAutomationActive && preferred.Count > 0;
-            if (((slot.Index == 1 ? manualReconnectTarget : null) ?? DiscoveredBleTarget(slot)) is { } requested)
-                await slot.InputSource.StartManualAsync(requested, excluded, ResolveStickCalibration,
-                    progress, cancellationToken);
-            else await slot.InputSource.StartAsync(
-                progress,
-                excluded,
-                preferred,
-                onlyPreferred,
-                ResolveStickCalibration,
-                cancellationToken,
-                wakeAdvertisement: TakeWakeAdvertisement(slot));
+            await ConnectSlotTargetAsync(slot, progress, cancellationToken);
         }
         finally
         {
@@ -2363,19 +2388,23 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     private bool TryPauseStartupAutomationAfterTimeout(string context, Pro2ControllerSlot? currentSlot)
     {
         if (!startupAutomationActive || !startupAutomationDeadlineUtc.HasValue ||
-            DateTimeOffset.UtcNow < startupAutomationDeadlineUtc.Value)
+            DateTimeOffset.UtcNow < startupAutomationDeadlineUtc.Value ||
+            AutoSleepState(currentSlot?.Index ?? 1).ResumeAddress.Length > 0)
         {
             return false;
         }
 
         startupAutomationActive = false;
-        startupAutomationPaused = true;
+        bool listening = pro2Slots.Any(s => s.AutoReconnectEnabled && AutoSleepState(s.Index).ResumeAddress.Length > 0);
+        startupAutomationPaused = !listening;
         startupAutomationDeadlineUtc = null;
         AutoReconnectEnabled = false;
         foreach (Pro2ControllerSlot slot in pro2Slots)
         {
+            if (AutoSleepState(slot.Index).ResumeAddress.Length > 0 || !slot.IsBleInputSelected ||
+                !slot.Enabled || slot.InputSource.IsRunning) continue;
             slot.AutoReconnectEnabled = false;
-            slot.Status = "开机自动连接 5 分钟内未 live，已暂停；请手动操作。";
+            slot.Status = "5 分钟内未找到手柄，已暂停搜索。";
             if (!ReferenceEquals(slot, currentSlot))
             {
                 slot.AutoReconnectCts?.Cancel();
@@ -2386,15 +2415,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             autoReconnectCts?.Cancel();
         }
 
-        InputStatus = "开机自动连接已暂停：5 分钟内没有连接到 Pro2。";
-        Status = "开机自动连接已暂停，避免 Windows BLE 长时间反复建立连接；请唤醒手柄后手动点击进入游戏。";
+        InputStatus = Status = listening ? "已暂停普通搜索，主机模式仍在等待按键。" :
+            "5 分钟未找到手柄。唤醒后点击「连接 Pro2」。";
         AppendLog("[STARTUP_AUTO] paused timeout context=" + context + " deadline_seconds=300");
         if (!startupAutomationNoticeSent)
         {
             startupAutomationNoticeSent = true;
             RequestUserNotification(
-                "开机自动连接已暂停",
-                "5 分钟未找到手柄。唤醒后点击「进入游戏」。");
+                "已暂停普通搜索", InputStatus);
         }
         RaiseConnectionStateChanged();
         OnPropertyChanged(nameof(StartupAutomationSummary));
@@ -2417,7 +2445,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         startupAutomationPaused = false;
         startupAutomationDeadlineUtc = null;
         AppendLog("[STARTUP_AUTO] cancelled_by_manual operation=" + operation);
-        await StopAutoReconnectAsync();
+        await StopAutoReconnectAsync(preserveHostListeners: true);
         Status = "已取消开机自动连接，转为手动操作：" + operation;
         OnPropertyChanged(nameof(StartupAutomationSummary));
     }
@@ -2566,6 +2594,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
         if (slot.Index == 1) await StopPrimaryBleReconnectOnlyAsync();
         else await slot.StopAutoReconnectAsync();
+        ClearSleepState(slot);
+        if (slot.Index == 1) enterGamePending = false;
         await StopPhysicalReconnectAsync(slot);
         if (slot.PhysicalInput is { } physical)
         {
@@ -2845,7 +2875,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         return TimeSpan.FromSeconds(30);
     }
 
-    private async Task StopAutoReconnectAsync()
+    private async Task StopAutoReconnectAsync(bool preserveHostListeners = false)
     {
         CancellationTokenSource? reconnectCts = autoReconnectCts;
         Task? reconnectTask = autoReconnectTask;
@@ -2870,6 +2900,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
         foreach (Pro2ControllerSlot slot in pro2Slots)
         {
+            if (preserveHostListeners && AutoSleepState(slot.Index).ResumeAddress.Length > 0) continue;
             await slot.StopAutoReconnectAsync();
             await StopPhysicalReconnectAsync(slot);
             slot.RefreshFromSource();
@@ -3145,7 +3176,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
         int started = 0;
         foreach (Pro2ControllerSlot slot in enabledSlots)
+        {
+            // Another slot can enter gameplay while this controller is still
+            // waiting for a wake. Its own guard will create output once ready.
+            if (AutoSleepState(slot.Index).ResumeAddress.Length > 0 && !slot.InputSource.IsGameplayReady) continue;
             if (await StartSingleSlotSessionAsync(slot, RuntimeProfileForSlot(slot), cancellationToken)) started++;
+        }
 
         foreach (Pro2ControllerSlot slot in pro2Slots.Where(slot => !slot.Enabled))
         {
@@ -3580,6 +3616,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         await StopWirelessOutputCoreAsync();
         enterGamePending = false;
         await StopAutoReconnectAsync();
+        foreach (var slot in pro2Slots.Where(s => s.PhysicalInput == null))
+        {
+            if (slot.IsSleeping || AutoSleepState(slot.Index).ResumeAddress.Length > 0)
+                slot.Status = "已暂停 · 点击连接可重新寻找手柄";
+            ClearSleepState(slot);
+        }
         await StopSessionAsync(updateStatus: true);
         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await CleanupVirtualDeviceResidueAsync(

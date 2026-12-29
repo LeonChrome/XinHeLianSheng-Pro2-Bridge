@@ -17,33 +17,38 @@ public sealed partial class MainViewModel
         bool success = false;
         await RunExclusiveAsync("手动连接 Pro2", async token =>
         {
-            if (PrimaryPhysical != null) { Status = "请先在“输入 / NFC”将手柄 1 改用 Pro2 BLE。"; return; }
+            if (PrimaryPhysical != null || !pro2Slots[0].IsBleInputSelected)
+            { Status = "请先将手柄 1 改用 Pro2 无线连接。"; return; }
             bool resumePrimary = AutoReconnectEnabled;
             bool[] resumeSlots = pro2Slots.Select(slot => slot.AutoReconnectEnabled).ToArray();
-            string previousAddress = inputSource.ConnectedAddress;
-            // A BLE manual scan must not pause USB/Classic reconnect guards.
-            await StopPrimaryBleReconnectOnlyAsync();
-            foreach (var slot in pro2Slots.Skip(1)) await slot.StopAutoReconnectAsync();
-            AppendLog("[BLE_MANUAL] session_begin auto_reconnect_paused=true");
-            try { success = await showDialog(token); }
+            try
+            {
+                // A BLE manual scan must not pause USB/Classic reconnect guards.
+                await StopPrimaryBleReconnectOnlyAsync();
+                foreach (var slot in pro2Slots.Skip(1)) await slot.StopAutoReconnectAsync();
+                AppendLog("[BLE_MANUAL] session_begin auto_reconnect_paused=true");
+                success = await showDialog(token);
+            }
             finally
             {
-                // Closing a scan must not silently disable the guard on an existing live controller.
-                if (!success && !shuttingDown && !lifetimeCts.IsCancellationRequested)
+                // A sleeping or offline controller has no live source. Restore the guard
+                // itself, without creating a virtual device or starting a second guard.
+                if (!shuttingDown && !lifetimeCts.IsCancellationRequested)
                 {
-                    if (resumePrimary && inputSource.IsRunning &&
-                        string.Equals(previousAddress, inputSource.ConnectedAddress, StringComparison.OrdinalIgnoreCase))
-                        StartAutoReconnect();
                     for (int i = 0; i < pro2Slots.Length; i++)
-                        if (Running && activeMode.HasValue && IsMultiSlotMode(activeMode.Value) &&
-                            resumeSlots[i] && (i != 0 || inputSource.IsRunning &&
-                            string.Equals(previousAddress, inputSource.ConnectedAddress, StringComparison.OrdinalIgnoreCase)))
-                            await StartPro2SlotAutoReconnectAsync(pro2Slots[i], lifetimeCts.Token);
+                    {
+                        var slot = pro2Slots[i];
+                        if (previewOnly && AutoSleepState(slot.Index).ResumeAddress.Length == 0) continue;
+                        if (!slot.Enabled || !slot.IsBleInputSelected || slot.PhysicalInput != null ||
+                            slot.AutoReconnectEnabled || (i == 0 && AutoReconnectEnabled)) continue;
+                        if (i == 0 && resumePrimary) StartAutoReconnect();
+                        else if (resumeSlots[i]) StartBleSlotGuard(slot);
+                    }
                 }
                 AppendLog("[BLE_MANUAL] session_end connected=" + success);
                 RaiseConnectionStateChanged();
             }
-        });
+        }, isStartupAutomationOperation: true); // A cancelled scan must not cancel startup recovery.
         return success;
     }
 
@@ -59,23 +64,53 @@ public sealed partial class MainViewModel
     public async Task<ManualConnectionResult> ConnectManualCandidateAsync(Pro2ManualCandidate candidate, CancellationToken token)
     {
         if (previewOnly) return new(false, "界面预览不连接蓝牙设备。");
-        var excluded = ConnectedPro2AddressesExcept(pro2Slots[0]);
-        if (!candidate.IsValid || excluded.Contains(candidate.AddressText))
-            return new(false, "此地址无效或已被其他手柄通道占用。");
+        if (!candidate.IsValid) return new(false, "地址无效，请重新扫描。");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(90));
         Status = "正在连接手动选择的地址：" + candidate.AddressText;
         InputStatus = Status;
-        await bleOperationGate.WaitAsync(deadline.Token);
+        bool SelectedSourceLive() => inputSource.IsRunning &&
+            string.Equals(inputSource.ConnectedAddress, candidate.AddressText, StringComparison.OrdinalIgnoreCase) &&
+            inputSource.ConnectedAddressType == candidate.AddressType &&
+            inputSource.TryGetLatest(out _, out TimeSpan age) && age.TotalMilliseconds < LostInputTimeoutMilliseconds;
+        bool acquired = false;
         try
         {
-            bool sameLiveSource = inputSource.IsRunning &&
-                string.Equals(inputSource.ConnectedAddress, candidate.AddressText, StringComparison.OrdinalIgnoreCase) &&
-                inputSource.ConnectedAddressType == candidate.AddressType &&
-                inputSource.TryGetLatest(out _, out TimeSpan oldAge) && oldAge.TotalMilliseconds < LostInputTimeoutMilliseconds;
+            await bleOperationGate.WaitAsync(deadline.Token);
+            acquired = true;
+            var excluded = ConnectedPro2AddressesExcept(pro2Slots[0]);
+            if (excluded.Contains(candidate.AddressText))
+                return new(false, "此地址已被其他手柄通道占用。");
+            bool sameLiveSource = SelectedSourceLive();
             if (!sameLiveSource) await inputSource.StopAsync();
-            await inputSource.StartManualAsync(candidate, excluded, ResolveStickCalibration,
-                new DirectProgress<string>(AppendLog), deadline.Token);
+            bool accepted = false;
+            try
+            {
+                await inputSource.StartManualAsync(candidate, excluded, ResolveStickCalibration,
+                    new DirectProgress<string>(AppendLog), deadline.Token);
+                deadline.Token.ThrowIfCancellationRequested();
+                if (!SelectedSourceLive())
+                    return new(false, "此地址未通过 Pro2 身份或真实 FD2 输入验证。请确认配对广播，或尝试其他候选。");
+                accepted = true;
+            }
+            finally
+            {
+                // Cancellation can race a successful GATT open. Never let a restored
+                // guard adopt an unconfirmed candidate in place of its previous pad.
+                if (!accepted && !sameLiveSource && (inputSource.IsRunning || inputSource.IsTransportConnected))
+                    await inputSource.StopAsync();
+            }
+            ClearSleepState(pro2Slots[0]);
+            RememberConnectedAddress(pro2Slots[0]);
+            ForgetDiscoveryChoice(1);
+            manualReconnectTarget = candidate;
+            startupAutomationPaused = false;
+            if (startupAutomationWaitingForUsbip)
+            {
+                startupAutomationWaitingForUsbip = false;
+                startupAutomationRan = true;
+            }
+            MarkStartupAutomationConnected("manual");
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.IsCancellationRequested)
         {
@@ -83,19 +118,11 @@ public sealed partial class MainViewModel
         }
         finally
         {
-            bleOperationGate.Release();
+            if (acquired) bleOperationGate.Release();
             InputStatus = inputSource.Status;
             pro2Slots[0].RefreshFromSource();
             RaiseConnectionStateChanged();
         }
-        token.ThrowIfCancellationRequested();
-        if (!inputSource.IsRunning || !inputSource.TryGetLatest(out _, out TimeSpan age) ||
-            age.TotalMilliseconds >= LostInputTimeoutMilliseconds ||
-            !string.Equals(inputSource.ConnectedAddress, candidate.AddressText, StringComparison.OrdinalIgnoreCase))
-            return new(false, "此地址未通过 Pro2 身份或真实 FD2 输入验证。请确认配对广播，或尝试其他候选。");
-        RememberConnectedAddress(pro2Slots[0]);
-        ForgetDiscoveryChoice(1);
-        manualReconnectTarget = candidate;
         // Same output/calibration/rate policy as the main connection button; no second bridge implementation.
         try { await EnterGameAsync(token, allowAutomaticConnect: false); }
         catch (OperationCanceledException) { throw; }
@@ -109,8 +136,6 @@ public sealed partial class MainViewModel
         }
         RaiseConnectionStateChanged();
         RefreshCompactTelemetry();
-        bool live = inputSource.IsRunning && inputSource.TryGetLatest(out _, out age) &&
-            age.TotalMilliseconds < LostInputTimeoutMilliseconds;
-        return new(live, Status);
+        return new(SelectedSourceLive(), Status);
     }
 }

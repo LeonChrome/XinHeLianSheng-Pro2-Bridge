@@ -56,12 +56,19 @@ public sealed partial class MainViewModel
         slot.Enabled=true;
         if(slot.SelectedInputKind==ControllerInputKind.Pro2Ble)
         {
+            // Join the passive listener before a foreground search takes over.
+            if (AutoSleepState(slot.Index).ResumeAddress.Length > 0 || slot.IsSleeping ||
+                slot.AutoReconnectCts is { IsCancellationRequested: true })
+            {
+                if (slot.Index == 1) await StopPrimaryBleReconnectOnlyAsync();
+                else await slot.StopAutoReconnectAsync();
+                ClearSleepState(slot);
+            }
             if(slot.PhysicalInput is { } physical)
             {
                 await StopPhysicalReconnectAsync(slot);
                 await physical.DisposeAsync(); slot.PhysicalInput=null;
-                lock(autoSleepStates) autoSleepStates.Remove(slot.Index);
-                slot.IsSleeping=false; slot.SleepStatus="";
+                ClearSleepState(slot);
             }
             if(slot.Index==1) { manualReconnectTarget=null; await EnterGameAsync(token); }
             else await StartPro2SlotAutoReconnectAsync(slot,token);
@@ -77,15 +84,19 @@ public sealed partial class MainViewModel
     }
     private void OnInputConfigurationChanged(Pro2ControllerSlot slot)
     {
+        if (!slot.IsBleInputSelected) CancelPendingHostResume(slot);
         userSettings.SlotInputs=pro2Slots.Select(s=>s.InputConfiguration).ToArray();
         SaveUserSettings("[INPUT_CONFIGURATION]");
         OnPropertyChanged(nameof(PrimaryBleControlsVisible)); RefreshCompactPresentation();
     }
     public Task InitializeControllerChoicesAsync() => (!FirstSetup || discoveryOffered && !DiscoveryOpen) && pro2Slots.Any(s=>s.IsPhysicalInputSelected) ? RefreshControllerDevicesAsync() : Task.CompletedTask;
-    private async Task ConnectEnabledControllerSlotsAsync(CancellationToken token)
+    private Task ConnectEnabledControllerSlotsAsync(CancellationToken token) =>
+        ConnectEnabledControllerSlotsAsync(token, null);
+    private async Task ConnectEnabledControllerSlotsAsync(CancellationToken token, string[]? restoring)
     {
         foreach(var slot in pro2Slots.Where(s=>s.Enabled))
         {
+            if (restoring != null && restoring[slot.Index - 1].Length > 0) continue;
             try { await ConnectConfiguredSlotAsync(slot,token); }
             catch(OperationCanceledException) when(token.IsCancellationRequested) { throw; }
             catch(Exception e) { slot.Status="连接失败："+FirstLine(e.Message); AppendLog("[STARTUP_INPUT] slot="+slot.Index+" "+e); }
@@ -113,8 +124,10 @@ public sealed partial class MainViewModel
                     try
                     {
                         await EnsureViiperReadyAsync(token);
+                        if (!Running && !guard.IsCancellationRequested && slot.InputSource.IsGameplayReady)
+                            await CleanupVirtualDeviceResidueAsync("before_slot_resume", token, includePnpDump: false);
                         if(!ReferenceEquals(slot.AutoReconnectCts,guard) || guard.IsCancellationRequested ||
-                            !slot.InputSource.IsGameplayReady)
+                            !slot.Enabled || !slot.IsBleInputSelected || !slot.InputSource.IsGameplayReady)
                         {
                             attemptedSlotOutputs.TryRemove(slot.Index,out _);
                             return;

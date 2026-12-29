@@ -72,9 +72,6 @@ public sealed partial class MainViewModel
             if (slot == null || slot.Index == 1) return;
             await DisconnectPro2SlotAsync(slot, token);
             slot.PhysicalInput=null;
-            lock (autoSleepStates) autoSleepStates.Remove(slot.Index);
-            slot.IsSleeping = false;
-            slot.SleepStatus = "";
             slot.Enabled = false;
             var previous = slot.Session; slot.Session = null;
             slot.VirtualDeviceRunning = false;
@@ -142,6 +139,7 @@ public sealed partial class MainViewModel
                     RefreshConnectionDiagnosis();
                 }
                 if (e.PropertyName != nameof(Pro2ControllerSlot.Enabled)) return;
+                if (!slot.Enabled) CancelPendingHostResume(slot);
                 userSettings.EnabledPro2Slots = pro2Slots.Select(s => s.Enabled).ToArray();
                 SaveUserSettings("[SLOT_CONFIGURATION]");
             };

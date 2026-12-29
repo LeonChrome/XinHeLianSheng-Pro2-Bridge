@@ -37,8 +37,8 @@ public sealed partial class MainViewModel
         try
         {
             await slot.InputSource.StopAsync();
-            lock(autoSleepStates) autoSleepStates.Remove(slot.Index);
-            slot.Enabled=true; slot.IsSleeping=false; slot.SleepStatus="此输入使用原生 HID，不发送 Pro2 BLE 休眠命令";
+            ClearSleepState(slot);
+            slot.Enabled=true; slot.SleepStatus="此输入使用原生 HID，不发送 Pro2 BLE 休眠命令";
             bool sameLiveInput = slot.PhysicalInput is { IsRunning:true } current &&
                 string.Equals(current.Device.PhysicalId, device.PhysicalId, StringComparison.OrdinalIgnoreCase) &&
                 current.Snapshot().AgeMs < 1000;

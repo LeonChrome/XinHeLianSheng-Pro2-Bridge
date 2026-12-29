@@ -25,6 +25,15 @@ internal static class Program
         Directory.CreateDirectory(output);
         try
         {
+            if (args.Contains("--host-resume-only"))
+            {
+                HostResumeRegressionTests.Run(Check);
+                SleepWakeRegressionTests.Run(Check);
+                SleepConnectionSafetyRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
+                BluetoothStandbyRecoveryRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
+                Console.WriteLine($"PASS: {checks} offline startup, standby, sleep and wake assertions.");
+                return 0;
+            }
             if (args.Contains("--feedback-only"))
             {
                 PhysicalInputRegressionTests.RumbleWriteRecoveryAsync(Check).GetAwaiter().GetResult();
@@ -267,6 +276,7 @@ internal static class Program
             BleDiagnosticValidityRegressionTests.Run(Check, output);
             BleProtocolAuditRegressionTests.Run(Check);
             SleepWakeRegressionTests.Run(Check);
+            HostResumeRegressionTests.Run(Check);
             SleepConnectionSafetyRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
             BluetoothRestartRegressionTests.Run(Check);
             BluetoothStandbyRecoveryRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
@@ -353,11 +363,11 @@ internal static class Program
     private static void TestReleasePackaging()
     {
         var assembly = typeof(MainWindow).Assembly;
-        Check(assembly.GetName().Version == new Version(4,5,1,0), "v4.5.1 release assembly version");
-        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.5.1.0",
-            "v4.5.1 file version");
+        Check(assembly.GetName().Version == new Version(4,5,2,0), "v4.5.2 release assembly version");
+        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.5.2.0",
+            "v4.5.2 file version");
         Check(assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            is "4.5.1" or "4.5.1-ui-compatible", "v4.5.1 release metadata");
+            is "4.5.2" or "4.5.2-ui-compatible", "v4.5.2 release metadata");
         Check(Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,48,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,64,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(78,48,64),

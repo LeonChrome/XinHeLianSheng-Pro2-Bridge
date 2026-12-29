@@ -1,18 +1,18 @@
 # PRO2 手柄助手 · PRO2 Controller Assistant
 
-[简体中文](#简体中文)　|　[English](#english)　·　[v4.5.1 更新说明 · Release notes](docs/RELEASE-v4.5.1.md)
+[简体中文](#简体中文)　|　[English](#english)　·　[v4.5.2 更新说明 · Release notes](docs/RELEASE-v4.5.2.md)
 
 在 Windows 上用 Switch 2 Pro 或初代 Switch Pro 手柄玩 Steam 和其他 PC 游戏。游戏只支持 Xbox 或 PS5 手柄？在助手里切换模式，继续用你熟悉的手柄。
 
 Use your Switch 2 Pro or original Switch Pro Controller on Windows. Play on Steam, or switch to Xbox or PS5 mode for games that expect those controllers.
 
-**[下载 v4.5.1 · Download for Windows x64](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.1/PRO2ControllerAssistant-v4.5.1-win-x64.exe)**　·　[源码与依赖 · Source & dependencies](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.1/PRO2ControllerAssistant-v4.5.1-source.zip)　·　[SHA-256](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.1/SHA256SUMS.txt)
+**[下载 v4.5.2 · Download for Windows x64](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.2/PRO2ControllerAssistant-v4.5.2-win-x64.exe)**　·　[源码与依赖 · Source & dependencies](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.2/PRO2ControllerAssistant-v4.5.2-source.zip)　·　[SHA-256](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.2/SHA256SUMS.txt)
 
 ![首次查找手柄 · 界面示例 / First-run discovery preview](docs/images/v4.5-discovery.png)
 
 ## 简体中文
 
-**v4.5.1** 修复 PS5 模式下震动中途消失、USB 写入超时后震动无法恢复，以及蓝牙调节强度时长震被打断的问题。
+**v4.5.2** 修复主机模式在助手重启后等不到手柄的问题。已保存的无线 Pro2 超过 5 分钟仍可按键唤醒。
 
 支持 Windows 10 2004 及以上版本和 Windows 11，均需 x64。EXE 已包含 .NET。升级时先从托盘退出旧版。本机游玩需要 USBIP。若检查未通过，在「设置」选择已有的 `usbip.exe`，或点「修复 USBIP 驱动」并按提示操作。
 
@@ -21,6 +21,8 @@ Use your Switch 2 Pro or original Switch Pro Controller on Windows. Play on Stea
 1. **准备手柄**　有线请接好数据线。无线 Pro2 按住配对键直到灯滚动。无线 Pro1 请先在 Windows 中配对。
 2. **勾选手柄**　首次没有匹配记录时，助手依次查找 USB 和蓝牙。只发现一只会预选，多只可勾选 1–4 只。Pro2 蓝牙候选在连接时验证。漏掉了某只？唤醒后点「重新扫描」。已有配置可从首页点「查找手柄」。
 3. **选择本机电脑并连接**　按游戏选择输出模式，多只手柄可分别设置。等输入与虚拟输出都就绪后再打开 Steam。用「输入测试」检查按键、摇杆和体感。
+
+**重启后按键连接**　无线 Pro2 在首页开启「主机模式」，在设置勾选「登录 Windows 时启动到托盘」和「启动后自动进入上次使用的模式」。首次连接后让手柄自动休眠一次，完成本机唤醒登记。以后登录 Windows，看到「等待唤醒」时按任意键即可。登记可能占用 Switch 2 的配对记录，必要时请与主机重新配对。
 
 有线连接提示共享冲突时，请正常退出可能占用手柄的程序再试。仅检测到 Steam 运行无法确定它占用了手柄。
 
@@ -56,9 +58,9 @@ Use your Switch 2 Pro or original Switch Pro Controller on Windows. Play on Stea
 
 ## English
 
-**[Download v4.5.1 for Windows x64](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.1/PRO2ControllerAssistant-v4.5.1-win-x64.exe)** · [What's new](docs/RELEASE-v4.5.1.md#english) · [简体中文](#简体中文)
+**[Download v4.5.2 for Windows x64](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.2/PRO2ControllerAssistant-v4.5.2-win-x64.exe)** · [What's new](docs/RELEASE-v4.5.2.md#english) · [简体中文](#简体中文)
 
-**v4.5.1** fixes vibration loss in PS5 mode, restores feedback after temporary USB write failures, and keeps sustained Bluetooth rumble working across strength changes.
+**v4.5.2** keeps listening for a saved wireless Pro2 in Console mode after the app restarts, even if you wake the controller more than five minutes later.
 
 Requires 64-bit Windows 10 version 2004 or later, or Windows 11. The EXE includes .NET. If you're upgrading, quit the previous version from the system tray first. Local play requires USBIP. In **设置** (Settings), select an existing `usbip.exe` or choose **修复 USBIP 驱动** to start the installer.
 
@@ -69,6 +71,8 @@ The app uses Chinese labels. The steps below include the exact labels to look fo
 1. **Prepare your controllers.** Connect a USB data cable, put Pro2 into pairing mode until its lights cycle, or pair Pro1 in Windows.
 2. **Select controllers.** With no saved controller, the app checks USB first, then Bluetooth. It preselects a single result. Select one to four if several appear. Pro2 Bluetooth candidates are verified on connection. Wake a missing controller and click **重新扫描** (Rescan). Use **查找手柄** to scan again from the home screen.
 3. **Select 本机电脑 (This PC) and connect.** Each controller can have its own output mode. Open Steam once both input and virtual output are ready. Check buttons, sticks and motion under **输入测试**.
+
+**Reconnect after a restart.** For a wireless Pro2, turn on **主机模式** (Console mode) on the home screen. In Settings, enable **登录 Windows 时启动到托盘** (Launch at sign-in) and **启动后自动进入上次使用的模式** (Resume the last mode). Let the controller sleep automatically once to register this PC. After signing in, press any button when the app shows **等待唤醒**. Registration may replace a Switch 2 pairing. Pair with the console again if needed.
 
 If Windows reports a USB sharing conflict, exit other controller tools and retry. Seeing Steam running does not establish which application holds the interface.
 

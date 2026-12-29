@@ -14,6 +14,11 @@ public sealed partial class MainViewModel
     private sealed class AutoSleepSlotState
     {
         public bool Sleeping;
+        // Reconstructed from the saved slot on startup. A remembered address
+        // alone does not prove the controller is asleep or registered to this PC.
+        public string ResumeAddress = "";
+        public bool WaitingForHostWake;
+        public bool ListenerUnavailable;
         public string SleepingAddress = "";
         public DateTime SleepingSinceUtc;
         public string WakeReadyAddress = "";
@@ -29,8 +34,10 @@ public sealed partial class MainViewModel
     }
 
     public IReadOnlyList<int> AutoSleepMinuteOptions => AutoSleepMinuteChoices;
-    public const string HostModeDetails = "仅本机游玩的无线 Pro2 生效，每只独立计时。休眠前可能写入本机配对记录，若 Switch 2 无法连接，请重新配对。";
-    public string HostModeDelaySummary => $"闲置 {AutoSleepMinutes} 分钟自动离线，按键唤醒并重连";
+    public const string HostModeDetails = "仅本机无线 Pro2，每只独立计时。首次自动休眠前登记唤醒，可能占用 Switch 2 配对记录。若主机无法连接，请与主机重新配对。重启电脑后想直接按键连接，请在设置中开启开机自启和启动后自动进入。";
+    public string HostModeDelaySummary => $"闲置 {AutoSleepMinutes} 分钟自动离线，按键唤醒并重连" +
+        (!AutoSleepEnabled ? "" : !AutoReconnectOnStartupEnabled ? " · 启动后需点连接" :
+            !LaunchAtLoginEnabled ? " · 先打开助手" : " · 登录后自动等待");
     private string LiveHostModeStatus => AutoSleepEnabled ? $"主机模式 · 闲置 {AutoSleepMinutes} 分钟后休眠" : "";
 
     private void RefreshHostModeTimers()
@@ -52,10 +59,13 @@ public sealed partial class MainViewModel
         {
             if (userSettings.AutoSleepEnabled == value) return;
             userSettings.AutoSleepEnabled = value;
+            if (!value)
+                foreach (var slot in pro2Slots) CancelPendingHostResume(slot);
             RefreshHostModeTimers();
             SaveUserSettings("[PRO2_SLEEP]");
             AppendLog("[PRO2_SLEEP] user_enabled=" + value + " idle_minutes=" + AutoSleepMinutes);
             OnPropertyChanged();
+            OnPropertyChanged(nameof(HostModeDelaySummary));
         }
     }
 
@@ -75,6 +85,40 @@ public sealed partial class MainViewModel
     }
 
     public bool IsPrimarySleeping => AutoSleepState(1).Sleeping;
+    private bool WaitingForHostWake(Pro2ControllerSlot slot) =>
+        slot.AutoReconnectEnabled && AutoSleepState(slot.Index).WaitingForHostWake;
+
+    private string HostResumeTarget(Pro2ControllerSlot slot)
+    {
+        if (!AutoSleepEnabled || !IsLocalOutput || !slot.Enabled || !slot.IsBleInputSelected ||
+            slot.PhysicalInput != null || slot.InputSource.IsRunning) return "";
+        var address = slot.Index == 1 && manualReconnectTarget != null
+            ? manualReconnectTarget.AddressText : LastKnownPro2AddressForSlot(slot);
+        return BleDiagnosticTargetResolver.TryParsePublicAddress(address, out _) &&
+            !ConnectedPro2AddressesExcept(slot).Contains(address) ? address : "";
+    }
+
+    private void CancelPendingHostResume(Pro2ControllerSlot slot)
+    {
+        var state = AutoSleepState(slot.Index);
+        if (state.ResumeAddress.Length == 0 || slot.InputSource.IsRunning) return;
+        state.ResumeAddress = "";
+        state.WaitingForHostWake = false;
+        state.WakeAdvertisement = null;
+        slot.AutoReconnectCts?.Cancel();
+        slot.AutoReconnectEnabled = false;
+        slot.Status = "已停止等待，点击连接可重试。";
+        slot.SleepStatus = "";
+        RaiseConnectionStateChanged();
+    }
+
+    private void ClearSleepState(Pro2ControllerSlot slot)
+    {
+        lock (autoSleepStates) autoSleepStates.Remove(slot.Index);
+        slot.IsSleeping = false;
+        slot.SleepStatus = "";
+        if (slot.Index == 1) OnPropertyChanged(nameof(IsPrimarySleeping));
+    }
 
     private AutoSleepSlotState AutoSleepState(int slotIndex)
     {
@@ -97,6 +141,9 @@ public sealed partial class MainViewModel
         state.LastPairingAttemptTicks = 0;
         state.LastSleepAttemptTicks = 0;
         state.Sleeping = false;
+        state.ResumeAddress = "";
+        state.WaitingForHostWake = false;
+        state.ListenerUnavailable = false;
         state.WakeAdvertisement = null;
         slot.IsSleeping = false;
         slot.SleepStatus = LiveHostModeStatus;
@@ -202,41 +249,60 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>
-    /// If the slot is sleeping, waits (passive scan, no GATT) until the controller advertises
-    /// after a button press. Returns immediately when the slot is not sleeping.
+    /// Wait without GATT for a sleeping controller or a saved host-mode slot
+    /// restored after startup. Other inputs keep their normal connection path.
     /// </summary>
     private async Task WaitWhileAutoSleepingAsync(
         Pro2ControllerSlot slot,
         CancellationToken cancellationToken)
     {
         AutoSleepSlotState state = AutoSleepState(slot.Index);
-        if (!state.Sleeping) return;
-
-        ulong target;
-        try
+        bool restoring = state.ResumeAddress.Length != 0;
+        if (!state.Sleeping && !restoring) return;
+        if (slot.InputSource.IsRunning)
         {
-            target = Convert.ToUInt64(state.SleepingAddress.Replace(":", ""), 16);
+            // A manual connection can succeed while the previous guard is paused.
+            if (state.Sleeping) ClearSleepState(slot);
+            return;
         }
-        catch
+        string address = restoring ? state.ResumeAddress : state.SleepingAddress;
+        if (!BleDiagnosticTargetResolver.TryParsePublicAddress(address, out ulong target))
         {
-            state.Sleeping = false;
-            slot.IsSleeping = false;
+            ClearSleepState(slot);
             AppendLog("[PRO2_WAKE] slot=" + slot.Index + " invalid_saved_address=true");
             return;
         }
 
-        await Pro2SleepSafety.WaitForWakeAsync(async token =>
+        // A short scan backoff may already have captured the next wake.
+        if (restoring && state.WakeAdvertisement != null) return;
+        state.WaitingForHostWake = restoring;
+        try
         {
-            state.WakeAdvertisement = await ListenForWakeAdvertisementAsync(slot.Index, target, token);
-            return state.WakeAdvertisement != null;
-        }, async (error, token) =>
+            await Pro2SleepSafety.WaitForWakeAsync(async token =>
+            {
+                state.ListenerUnavailable = false;
+                if (restoring)
+                {
+                    slot.Status = slot.SleepStatus = "主机模式 · 等待上次手柄，按任意键唤醒";
+                    RaiseConnectionStateChanged();
+                }
+                state.WakeAdvertisement = await ListenForWakeAdvertisementAsync(slot.Index, target, token);
+                return state.WakeAdvertisement != null;
+            }, async (error, token) =>
+            {
+                state.WakeAdvertisement = null;
+                state.ListenerUnavailable = true;
+                AppendLog("[PRO2_WAKE] slot=" + slot.Index + " listener_retry=true restoring=" + restoring + " error=" + error?.Message);
+                slot.Status = slot.SleepStatus = "蓝牙监听暂不可用，正在重试";
+                RaiseConnectionStateChanged();
+                await Task.Delay(2000, token);
+            }, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        finally
         {
-            state.WakeAdvertisement = null;
-            AppendLog("[PRO2_WAKE] slot=" + slot.Index + " listener_retry=true sleeping_preserved=true error=" + error?.Message);
-            slot.Status = "休眠中 · 蓝牙监听暂不可用，正在重试";
-            slot.SleepStatus = slot.Status;
-            await Task.Delay(2000, token);
-        }, cancellationToken);
+            state.WaitingForHostWake = false;
+        }
         state.Sleeping = false;
         state.WakeObservedTicks = Stopwatch.GetTimestamp();
         state.WakeRateReported = false;
@@ -244,17 +310,27 @@ public sealed partial class MainViewModel
         slot.IsSleeping = false;
         slot.Status = "检测到手柄唤醒，正在重连…";
         slot.SleepStatus = slot.Status;
-        AppendLog("[PRO2_WAKE] slot=" + slot.Index + " confirmed_advertisement=true address=" + state.SleepingAddress +
+        AppendLog("[PRO2_WAKE] slot=" + slot.Index + " confirmed_advertisement=true address=" + address +
             " connectable=" + state.WakeAdvertisement?.Connectable +
-            " slept_seconds=" + (DateTime.UtcNow - state.SleepingSinceUtc).TotalSeconds.ToString("F0"));
+            (restoring ? " restored_after_startup=true" :
+                " slept_seconds=" + (DateTime.UtcNow - state.SleepingSinceUtc).TotalSeconds.ToString("F0")));
         UpdateMultiSlotInputStatus();
         RaiseConnectionStateChanged();
         OnPropertyChanged(nameof(IsPrimarySleeping));
     }
 
-    private async Task<Pro2WakeAdvertisement?> ListenForWakeAdvertisementAsync(
+    private Task<Pro2WakeAdvertisement?> ListenForWakeAdvertisementAsync(
+        int slot, ulong target, CancellationToken token) =>
+        hostResumeGate.ListenAsync(ct => ListenOnCurrentRadioAsync(slot, target, ct), token);
+
+    private async Task<Pro2WakeAdvertisement?> ListenOnCurrentRadioAsync(
         int slot, ulong target, CancellationToken token)
     {
+        if (previewOnly)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return null;
+        }
         var woke = new TaskCompletionSource<Pro2WakeAdvertisement?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Passive };
@@ -287,6 +363,10 @@ public sealed partial class MainViewModel
             watcher.Start();
             AppendLog("[PRO2_WAKE] slot=" + slot + " waiting address=" + target.ToString("X12") +
                       " watcher=" + watcher.Status + " scan=passive");
+            if (watcher.Status == BluetoothLEAdvertisementWatcherStatus.Created)
+                await Task.WhenAny(woke.Task, Task.Delay(TimeSpan.FromSeconds(5), token));
+            if (!woke.Task.IsCompleted && watcher.Status != BluetoothLEAdvertisementWatcherStatus.Started)
+                throw new InvalidOperationException("watcher_start=" + watcher.Status);
             return await woke.Task;
         }
         finally

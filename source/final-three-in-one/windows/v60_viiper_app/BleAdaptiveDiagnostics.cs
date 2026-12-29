@@ -81,11 +81,14 @@ public static class BleAdaptiveDiagnostics
         }
 
         text.AppendLine("流程说明：" + ExplainCode(snapshot.FinalCode));
-        text.AppendLine((snapshot.FinalCode == "cached_start_target_verified" ? "缓存方案当前首窗（已请求参数）：" : "原连接：") + Measurement(snapshot.Native));
-        bool hasFinal = snapshot.Final?.Sample != null;
-        text.AppendLine("最终连接：" + Measurement(snapshot.Final));
-        text.AppendLine("选用路线：" + (string.IsNullOrWhiteSpace(snapshot.SelectedPreset) ? "原连接／未选中预设" : Clean(snapshot.SelectedPreset)) +
-            "；最终复核：" + (hasFinal ? snapshot.FinalVerified ? "通过" : "未通过" : "未进行"));
+        if (snapshot.FinalCode != "wake_gameplay_only")
+        {
+            text.AppendLine((snapshot.FinalCode == "cached_start_target_verified" ? "缓存方案当前首窗（已请求参数）：" : "原连接：") + Measurement(snapshot.Native));
+            bool hasFinal = snapshot.Final?.Sample != null;
+            text.AppendLine("最终连接：" + Measurement(snapshot.Final));
+            text.AppendLine("选用路线：" + (string.IsNullOrWhiteSpace(snapshot.SelectedPreset) ? "原连接／未选中预设" : Clean(snapshot.SelectedPreset)) +
+                "；最终复核：" + (hasFinal ? snapshot.FinalVerified ? "通过" : "未通过" : "未进行"));
+        }
         if (snapshot.Windows is { Count: > 0 } windows)
         {
             text.AppendLine();
@@ -213,6 +216,8 @@ public static class BleAdaptiveDiagnostics
 
     public static string ExplainCode(string? code) => code switch
     {
+        "wake_gameplay_only" => "唤醒短窗已通过，手柄输入已恢复。高速状态以后台持续监测为准。",
+        "wake_standard_observation" => "唤醒短窗未通过，已转入常规检测。",
         "native_measurement_not_ready" => "原连接测量窗口无效，未进行参数预设测试。",
         "native_target_preserved" => "原连接已达高速门槛，未追加参数请求。",
         "win11_api_unavailable" => "当前系统参数请求 API 不可用，未进行预设测试。",

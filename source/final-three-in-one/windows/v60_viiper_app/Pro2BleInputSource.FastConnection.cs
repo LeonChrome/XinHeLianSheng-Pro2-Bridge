@@ -107,7 +107,8 @@ public sealed partial class Pro2BleInputSource
         }
     }
 
-    private async Task<bool> TryFastConnectionAcceptanceAsync(IProgress<string> progress, CancellationToken token)
+    private async Task<bool> TryFastConnectionAcceptanceAsync(IProgress<string> progress, CancellationToken token,
+        bool wakeCandidate, bool optimize)
     {
         BluetoothLEDevice? owner = device;
         long sequence = connectionSequence;
@@ -123,13 +124,12 @@ public sealed partial class Pro2BleInputSource
         compatibilityOptimizationSummary = "正在快速确认真实输入";
         ConnectionStateChanged?.Invoke();
         RecordAdaptiveStage(diagnostic, "正在快速确认真实输入");
-        progress.Report("[BLE_FAST_CONNECT] phase=fd2_check windows=2 duration_each_ms=1500 requested_hz=133 synthetic_reports=0");
         try
         {
             // Firmware initialization may renegotiate after the early request.
             // Reassert once only on an observed mismatch, never periodically.
             token.ThrowIfCancellationRequested();
-            if (SameConnection() && PeersHealthy() && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && fastConnectionPreference != null &&
+            if (optimize && SameConnection() && PeersHealthy() && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && fastConnectionPreference != null &&
                 retainedConnectionPreference is { } preferred)
             {
                 ushort interval;
@@ -141,6 +141,44 @@ public sealed partial class Pro2BleInputSource
                         refreshUnmatchedInterval: true)) await WaitForAdaptivePreferenceAsync(token);
                 }
             }
+            if (wakeCandidate && SameConnection() && PeersHealthy())
+            {
+                var wake = await CaptureParameterTrialAsync("WAKE_GAMEPLAY", BleFastConnectionPolicy.WakeWindowMilliseconds, progress, token);
+                token.ThrowIfCancellationRequested();
+                RecordAdaptiveMeasurement(diagnostic, wake);
+                bool admit = BleFastConnectionPolicy.CanResumeGameplay(wake, SameConnection(), PeersHealthy());
+                progress.Report("[PRO2_WAKE_INPUT] quick_admission=" + admit + " fd2_hz=" + wake.Fd2Hz.ToString("F2") +
+                    " parsed_hz=" + wake.ParsedHz.ToString("F2") + " samples=" + wake.Fd2Count +
+                    " elapsed_ms=" + Stopwatch.GetElapsedTime(started).TotalMilliseconds.ToString("F0") +
+                    " next=" + (admit ? "passive_5s" : "standard_checks") + " high_verified=false synthetic_reports=0");
+                if (admit)
+                {
+                    // Let the regular slot guard verify a fresh, non-overlapping
+                    // five-second window. No detached task can outlive this slot.
+                    compatibilityOptimizationSummary = "输入已恢复，正在后台确认速率";
+                    fastMinimumIntervalAdmitted = OwnsFixed7p5Preference && wake.ConnectionIntervalUnits == 6 &&
+                        wake.ParsedHz >= BleFastConnectionPolicy.WarmHighCandidateMinimumHz;
+                    lock (gate)
+                    {
+                        diagnostic.Snapshot = diagnostic.Snapshot with
+                        {
+                            State = "completed", FinalCode = "wake_gameplay_only",
+                            Stage = compatibilityOptimizationSummary,
+                            SelectedPreset = fastConnectionPreference?.Id
+                        };
+                        PublishAdaptiveEvidenceNoLock(diagnostic);
+                    }
+                    AdoptAdaptiveMeasurement(wake, provisionalWake: true);
+                    return true;
+                }
+            }
+            if (!optimize)
+            {
+                compatibilityOptimizationSummary = "";
+                MarkAdaptiveDiagnosticInterrupted(diagnostic, "wake_standard_observation");
+                return false;
+            }
+            progress.Report("[BLE_FAST_CONNECT] phase=fd2_check windows=2 duration_each_ms=1500 requested_hz=133 synthetic_reports=0");
             async Task<(BleFastConnectionWindow Window, BleTrialMeasurement Measured)> Measure(string phase)
             {
                 double begin = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;

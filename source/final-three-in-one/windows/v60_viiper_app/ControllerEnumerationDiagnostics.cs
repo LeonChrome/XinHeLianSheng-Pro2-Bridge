@@ -60,10 +60,15 @@ public static class ControllerEnumerationDiagnostics
         return lines;
     }
 
+    // No detach can be pending from this cleanup if the owned server returned
+    // an empty bus list. Unknown results and all repair flows stay conservative.
+    public static int SettleDelayMilliseconds(string reason, int? busCount) =>
+        reason == "before_slot_resume" && busCount == 0 ? 0 : 900;
+
     public static async Task<IReadOnlyList<string>> CleanupStaleVirtualDevicesAsync(
         ViiperProtocolClient client,
         CancellationToken cancellationToken,
-        bool includePnpDump = true)
+        bool includePnpDump = true, Action<int>? reportBusCount = null)
     {
         var lines = new List<string>
         {
@@ -82,6 +87,7 @@ public static class ControllerEnumerationDiagnostics
         try
         {
             IReadOnlyList<uint> buses = await client.BusListAsync(cancellationToken);
+            reportBusCount?.Invoke(buses.Count);
             lines.Add("[CLEANUP_VIIPER] buses_before=" + string.Join(",", buses));
             foreach (uint bus in buses)
             {

@@ -25,7 +25,7 @@ public sealed partial class Pro2BleInputSource
     {
         get
         {
-            if(IsReadingNfc) return false;
+            if(IsReadingNfc || wakeVerificationPending) return false;
             Pro2RateEvidence rate = GetRateEvidence();
             return rate.RecentWindow && rate.LastInputAgeMs is >= 0 and < 500 &&
                 rate.ParsedHz >= rate.Fd2Hz * .95 && BleAdaptivePresetPolicy.CanOptimizeInApp(
@@ -349,7 +349,7 @@ public sealed partial class Pro2BleInputSource
         progress.Report("[BLE_AUTO_PRESET] experimental_request_released=" + releaseSucceeded + " actual_interval_rollback_not_guaranteed=true");
     }
 
-    private void AdoptAdaptiveMeasurement(BleTrialMeasurement measured)
+    private void AdoptAdaptiveMeasurement(BleTrialMeasurement measured, bool provisionalWake = false)
     {
         lock (gate)
         {
@@ -360,9 +360,10 @@ public sealed partial class Pro2BleInputSource
             liveNotifyGaps.Reset(); // Measurement boundary, not gameplay queue/counter reset.
             lastLiveGapSummary = measured.ExactGapSummary ?? default;
             double highThreshold = fastMinimumIntervalAdmitted ? BleFastConnectionPolicy.HighRateHz : Pro2GameplayRatePolicy.HighRateAcceptanceHz;
-            rateAccepted = measured.Fd2Hz >= highThreshold &&
+            wakeVerificationPending = provisionalWake;
+            rateAccepted = !provisionalWake && measured.Fd2Hz >= highThreshold &&
                 measured.ParsedHz >= highThreshold && measured.ConnectedAtEnd && measured.LastInputAgeMs < 500;
-            linkRateClass = rateAccepted ? "133hz" : "rate_limited";
+            linkRateClass = provisionalWake ? "wake_verifying" : rateAccepted ? "133hz" : "rate_limited";
         }
         if (IsRunning) SetConnectionPhase(rateAccepted ? Pro2ConnectionPhase.Ready : Pro2ConnectionPhase.RateLimited);
         else ConnectionStateChanged?.Invoke();

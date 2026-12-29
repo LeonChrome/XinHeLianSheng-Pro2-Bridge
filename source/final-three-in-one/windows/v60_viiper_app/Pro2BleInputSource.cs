@@ -64,6 +64,8 @@ public sealed partial class Pro2BleInputSource :
     private volatile Pro2ConnectionPhase connectionPhase;
     private volatile bool transportConnected;
     private volatile bool rateAccepted;
+    private volatile bool wakeVerificationPending;
+    public bool IsVerifyingWakeRate => wakeVerificationPending && IsRunning && transportConnected;
     private long liveRateProbeTicks;
     private uint liveRateProbeRaw, liveRateProbeParsed;
     private double liveParsedRateHz;
@@ -124,6 +126,7 @@ public sealed partial class Pro2BleInputSource :
                     parsedHz < BleFastConnectionPolicy.WarmHighCandidateMinimumHz ? Math.Min(2, fastMinimumIntervalLowWindows + 1) : 0;
                 windowMessage += " minimum_interval_retained=true below120_windows=" + fastMinimumIntervalLowWindows;
             }
+            bool completingWake = wakeVerificationPending;
             double minimum = Pro2GameplayRatePolicy.HighRateAcceptanceHz;
             if (rawHz >= minimum && parsedHz >= minimum &&
                 Stopwatch.GetElapsedTime(lastParsedNotifyTicks, now).TotalMilliseconds < 500)
@@ -143,6 +146,21 @@ public sealed partial class Pro2BleInputSource :
                 lastPerformanceWarning = "真实输入速率未达标：" + windowMessage;
                 if (fastMinimumIntervalAdmitted && rawHz >= 120 && parsedHz >= 120)
                     compatibilityOptimizationSummary = "当前输入可游玩 · 保持 7.5ms，继续观察，不重复轮测";
+            }
+            if (completingWake)
+            {
+                bool playable = Pro2GameplayRatePolicy.CanPlay(IsRunning, transportConnected, rawHz, parsedHz,
+                    fd2InputNotifyCount, fd2InputParsedCount, Stopwatch.GetElapsedTime(lastParsedNotifyTicks, now).TotalMilliseconds);
+                compatibilityOptimizationSummary = rateAccepted ? "唤醒后已确认高速输入" :
+                    playable ? "唤醒后已恢复输入 · 当前为兼容速率" : "唤醒后输入偏低，请查看蓝牙诊断";
+                if (activeAdaptiveDiagnosticCapture is { Snapshot.FinalCode: "wake_gameplay_only" } wake)
+                {
+                    wake.Snapshot = wake.Snapshot with { Stage = compatibilityOptimizationSummary +
+                        $" · 首个监测窗口 FD2 / Parsed {rawHz:F1} / {parsedHz:F1} Hz" };
+                    PublishAdaptiveEvidenceNoLock(wake);
+                }
+                windowMessage += " wake_verified_window=true playable=" + playable + " high=" + rateAccepted;
+                wakeVerificationPending = false;
             }
         }
         connectionProgress?.Report(windowMessage);
@@ -1542,13 +1560,16 @@ public sealed partial class Pro2BleInputSource :
                 Stopwatch.GetElapsedTime(connectionStarted).TotalMilliseconds.ToString("F0") +
                 " scope=opened_candidate_to_live_fd2 scan_excluded=true");
             SetConnectionPhase(Pro2ConnectionPhase.Measuring);
-            if (!await EnsureUsableBlePerformanceAsync(progress, cancellationToken))
+            bool wakeCandidate = candidate.IsWakeAdvertisement && gattSelectionMode == "uuid_exact" &&
+                fd2ReportRateStatus == "write_success" && !customConnectionParameterExperiment;
+            if (!await EnsureUsableBlePerformanceAsync(progress, cancellationToken, wakeCandidate))
             {
                 RecordConnectionFailure(transportConnected?"input_rate_below_live":"link_disconnected",MetricsSummary);
                 progress.Report("[FD2_ACCEPTANCE] result=rejected transport_connected="+transportConnected+" "+MetricsSummary);
                 return false;
             }
-            if (!transportConnected)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!transportConnected || !ReferenceEquals(device, opened))
             {
                 RecordConnectionFailure("link_disconnected","Windows reported disconnection after FD2 measurement.");
                 return false;
@@ -3267,11 +3288,13 @@ public sealed partial class Pro2BleInputSource :
 
     private async Task<bool> EnsureUsableBlePerformanceAsync(
         IProgress<string> progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool wakeCandidate)
     {
-        if (AutoOptimizeBleEnabled && !customConnectionParameterExperiment)
+        bool optimize = AutoOptimizeBleEnabled && !customConnectionParameterExperiment;
+        if ((optimize || wakeCandidate) &&
+            await TryFastConnectionAcceptanceAsync(progress, cancellationToken, wakeCandidate, optimize)) return true;
+        if (optimize)
         {
-            if (await TryFastConnectionAcceptanceAsync(progress, cancellationToken)) return true;
             var optimization=await RunAdaptiveConnectionOptimizationAsync(progress, cancellationToken, initializing: true);
             Pro2RateEvidence evidence = GetRateEvidence();
             // Do not use the lifetime average spanning several slow/fast presets.
@@ -4097,6 +4120,7 @@ public sealed partial class Pro2BleInputSource :
         IsRunning = false;
         transportConnected = false;
         rateAccepted = false;
+        wakeVerificationPending = false;
         liveRateProbeTicks = 0;
         SetConnectionPhase(Pro2ConnectionPhase.Offline);
         inputSignal.Notify();
@@ -4191,6 +4215,7 @@ public sealed partial class Pro2BleInputSource :
             fastConnectionPreference = null;
             fastConnectionOriginalPreference = null;
             fastConnectionPeerBaseline = null;
+            wakeVerificationPending = false;
             fastMinimumIntervalAdmitted = false;
             fastMinimumIntervalLowWindows = 0;
             ResetAdaptiveDiagnosticEvidenceNoLock();

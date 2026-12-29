@@ -1,6 +1,6 @@
-# PRO2 Controller Assistant 4.5.2 · Build guide
+# PRO2 Controller Assistant 4.5.3 · Build guide
 
-[简体中文](README.md) · [User guide](../../README.md#english) · [Release notes](../../docs/RELEASE-v4.5.2.md#english)
+[简体中文](README.md) · [User guide](../../README.md#english) · [Release notes](../../docs/RELEASE-v4.5.3.md#english)
 
 ## Source layout
 
@@ -25,7 +25,7 @@ Use a folder without spaces, such as `D:\pro2`, to avoid path issues in upstream
 
 ## 1. Prepare dependencies
 
-The [v4.5.2 source and dependency bundle](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.2/PRO2ControllerAssistant-v4.5.2-source.zip) includes the pinned build inputs, SHA-256 manifests, firmware and original licenses. If you downloaded that bundle, **skip to step 2**.
+The [v4.5.3 source and dependency bundle](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.3/PRO2ControllerAssistant-v4.5.3-source.zip) includes the pinned build inputs, SHA-256 manifests, firmware and original licenses. If you downloaded that bundle, **skip to step 2**.
 
 For a Git clone or GitHub’s automatic source ZIP, fetch the dependencies first.
 
@@ -61,11 +61,11 @@ The USBIP installer and license are in `source/final-three-in-one/tools/usbip-wi
 
 ```powershell
 $relay='source/final-three-in-one/experiments/windows-wireless-pro1'
-$out=Join-Path (Get-Location) 'artifacts/pro2-v4.5.2'
+$out=Join-Path (Get-Location) 'artifacts/pro2-v4.5.3'
 & "$relay/Publish-Integrated.ps1" -ArtifactDirectory $out -ToolBin (Split-Path (Get-Command mingw32-make).Source) -Dotnet (Get-Command dotnet).Source
 ```
 
-The build writes `artifacts/pro2-v4.5.2/publish/PRO2ControllerAssistant.exe`. Before packaging, it checks for the original Switch backend’s adapter selection and read-only NFC interfaces introduced in v4.0, then runs offline self-tests. The EXE includes VIIPER, the USBIP installer, wireless backends, matching firmware, recovery scripts and licenses.
+The build writes `artifacts/pro2-v4.5.3/publish/PRO2ControllerAssistant.exe`. Before packaging, it checks for the original Switch backend’s adapter selection and read-only NFC interfaces introduced in v4.0, then runs offline self-tests. The EXE includes VIIPER, the USBIP installer, wireless backends, matching firmware, recovery scripts and licenses.
 
 For a local-play-only build, use this command instead.
 
@@ -79,7 +79,7 @@ These checks use the wireless bundle and EXE produced by the full build in step 
 
 ```powershell
 $tests='source/final-three-in-one/tools/tests/pure_software_core_test/PureSoftwareCoreTest.csproj'
-$bundle=Join-Path (Get-Location) 'artifacts/pro2-v4.5.2/wireless-runtime.zip'
+$bundle=Join-Path (Get-Location) 'artifacts/pro2-v4.5.3/wireless-runtime.zip'
 dotnet build $tests -c Release -p:PureSoftwareRelease=true -p:CompatibilityRendering=true -p:EmbedWirelessRelay=true -p:EmbedUpstreamRealtek=true "-p:WirelessRelayBundlePath=$bundle" -o artifacts/qa-bin
 ./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-discovery --v45-only
 ./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-host --host-resume-only
@@ -92,7 +92,7 @@ dotnet build $tests -c Release -p:PureSoftwareRelease=true -p:CompatibilityRende
 ./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-recovery --feedback-recovery-only
 ./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-rumble --native-rumble-only
 ./artifacts/qa-bin/PureSoftwareCoreTest.exe artifacts/qa-physical --physical-only
-./source/final-three-in-one/tools/tests/Test-TrayBehavior.ps1 -Executable ./artifacts/pro2-v4.5.2/publish/PRO2ControllerAssistant.exe -Results ./artifacts/qa-tray
+./source/final-three-in-one/tools/tests/Test-TrayBehavior.ps1 -Executable ./artifacts/pro2-v4.5.3/publish/PRO2ControllerAssistant.exe -Results ./artifacts/qa-tray
 ```
 
 Loopback tests need TCP and UDP access to localhost. UI tests use preview data. The commands above leave physical Bluetooth adapters, USBIP attachments and drivers untouched. The source also includes separate hardware tests.

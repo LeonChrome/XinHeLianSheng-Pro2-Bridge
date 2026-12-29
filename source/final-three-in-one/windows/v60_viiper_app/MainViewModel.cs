@@ -2233,6 +2233,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         else
             await slot.InputSource.StartAsync(progress, excluded, preferred, onlyPreferred,
                 ResolveStickCalibration, token, wakeAdvertisement: wake);
+        if (wake != null && wake.ObservedTicks > 0 && slot.InputSource.IsRunning)
+            AppendLog("[PRO2_WAKE_TIMING] slot=" + slot.Index +
+                " advertisement_to_input_check_ms=" + Stopwatch.GetElapsedTime(wake.ObservedTicks).TotalMilliseconds.ToString("F0") +
+                " playable=" + slot.InputSource.IsGameplayReady + " passive_check=" + slot.InputSource.IsVerifyingWakeRate +
+                " virtual_running=" + slot.VirtualDeviceRunning + " game_latency_measured=false");
     }
 
     private async Task TryConnectPro2SlotOnceAsync(
@@ -3515,18 +3520,20 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         {
             AppendLog("[VIRTUAL_DEVICE_GUARD] begin reason=" + reason);
             var client = new ViiperProtocolClient(Host, ParsePort());
+            int? busCount = null;
             IReadOnlyList<string> lines =
                 await ControllerEnumerationDiagnostics.CleanupStaleVirtualDevicesAsync(
                     client,
                     cancellationToken,
-                    includePnpDump);
+                    includePnpDump, count => busCount = count);
             foreach (string line in lines)
             {
                 AppendLog(line);
             }
 
-            await Task.Delay(900, cancellationToken);
-            AppendLog("[VIRTUAL_DEVICE_GUARD] complete reason=" + reason + " settle_ms=900");
+            int settleMs = ControllerEnumerationDiagnostics.SettleDelayMilliseconds(reason, busCount);
+            if (settleMs > 0) await Task.Delay(settleMs, cancellationToken);
+            AppendLog("[VIRTUAL_DEVICE_GUARD] complete reason=" + reason + " settle_ms=" + settleMs);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

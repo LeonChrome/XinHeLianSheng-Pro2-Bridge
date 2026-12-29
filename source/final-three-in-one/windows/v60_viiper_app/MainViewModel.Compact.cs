@@ -153,6 +153,9 @@ public sealed partial class MainViewModel
             ? new("已休眠", "手柄已休眠，按任意键唤醒", "闲置达到设定时间后已让手柄关灯省电；按手柄任意键会自动重连，虚拟手柄保持在线。")
             : inputSource.IsTransportConnected && HasVirtualOutputWarning
             ? new(VirtualOutputStateText, VirtualOutputSummary, "实体蓝牙保持连接。" + VirtualOutputDetail)
+            : inputSource.IsVerifyingWakeRate && inputSource.IsGameplayReady
+            ? new("已唤醒", pro2Slots[0].VirtualDeviceRunning ? "已恢复手柄输入" : "正在接入虚拟手柄",
+                "正在后台确认蓝牙速率。")
             : Pro2ConnectionPresentation.Create(inputSource.ConnectionPhase,
             inputSource.IsTransportConnected, Running && (pro2Slots[0].VirtualDeviceRunning || !pro2Slots.Skip(1).Any(s => s.VirtualDeviceRunning)), Busy, AutoReconnectEnabled || pro2Slots[0].AutoReconnectEnabled, inputSource.IsGameplayReady);
     public string CompactConnectionTitle => ConnectionPresentation.Title;

@@ -13,7 +13,7 @@ APP = "source/final-three-in-one/"
 PROJECT = [
     "README.md", "LICENSE", "NOTICE.md", "ACKNOWLEDGEMENTS.md", "global.json",
     "docs/RELEASE-v4.0.md", "docs/RELEASE-v4.4.0.md", "docs/RELEASE-v4.5.0.md", "docs/RELEASE-v4.5.1.md",
-    "docs/RELEASE-v4.5.2.md",
+    "docs/RELEASE-v4.5.2.md", "docs/RELEASE-v4.5.3.md",
     "docs/images/v4.4-home.png", "docs/images/v4.4-hd-rumble.png", "docs/images/v4.5-discovery.png",
     "docs/physical-inputs.md", "docs/physical-inputs.en.md", APP + "README.md", APP + "README.en.md",
     APP + "LICENSE", APP + "windows/v60_viiper_app",

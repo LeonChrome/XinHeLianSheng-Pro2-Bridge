@@ -28,6 +28,7 @@ internal static class Program
             if (args.Contains("--host-resume-only"))
             {
                 HostResumeRegressionTests.Run(Check);
+                WakeGameplayRegressionTests.Run(Check);
                 SleepWakeRegressionTests.Run(Check);
                 SleepConnectionSafetyRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
                 BluetoothStandbyRecoveryRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
@@ -277,6 +278,7 @@ internal static class Program
             BleProtocolAuditRegressionTests.Run(Check);
             SleepWakeRegressionTests.Run(Check);
             HostResumeRegressionTests.Run(Check);
+            WakeGameplayRegressionTests.Run(Check);
             SleepConnectionSafetyRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
             BluetoothRestartRegressionTests.Run(Check);
             BluetoothStandbyRecoveryRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
@@ -363,11 +365,11 @@ internal static class Program
     private static void TestReleasePackaging()
     {
         var assembly = typeof(MainWindow).Assembly;
-        Check(assembly.GetName().Version == new Version(4,5,2,0), "v4.5.2 release assembly version");
-        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.5.2.0",
-            "v4.5.2 file version");
+        Check(assembly.GetName().Version == new Version(4,5,3,0), "v4.5.3 release assembly version");
+        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.5.3.0",
+            "v4.5.3 file version");
         Check(assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            is "4.5.2" or "4.5.2-ui-compatible", "v4.5.2 release metadata");
+            is "4.5.3" or "4.5.3-ui-compatible", "v4.5.3 release metadata");
         Check(Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,48,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,64,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(78,48,64),
@@ -904,7 +906,7 @@ internal static class Program
         Field("lastFd2InputTicks", last);
         bool retained = await (Task<bool>)typeof(Pro2BleInputSource)
             .GetMethod("EnsureUsableBlePerformanceAsync", flags)!
-            .Invoke(source, new object[] { new DirectProgress<string>(_ => { }), CancellationToken.None })!;
+            .Invoke(source, new object[] { new DirectProgress<string>(_ => { }), CancellationToken.None, false })!;
         Check(retained && source.IsPerformanceDegraded && !source.IsHighRateReady,
             "reported 16.4Hz preflight keeps usable link, fails high-rate gate");
         await source.DisposeAsync();

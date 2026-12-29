@@ -1,18 +1,18 @@
 # PRO2 手柄助手 · PRO2 Controller Assistant
 
-[简体中文](#简体中文)　|　[English](#english)　·　[v4.5.2 更新说明 · Release notes](docs/RELEASE-v4.5.2.md)
+[简体中文](#简体中文)　|　[English](#english)　·　[v4.5.3 更新说明 · Release notes](docs/RELEASE-v4.5.3.md)
 
 在 Windows 上用 Switch 2 Pro 或初代 Switch Pro 手柄玩 Steam 和其他 PC 游戏。游戏只支持 Xbox 或 PS5 手柄？在助手里切换模式，继续用你熟悉的手柄。
 
 Use your Switch 2 Pro or original Switch Pro Controller on Windows. Play on Steam, or switch to Xbox or PS5 mode for games that expect those controllers.
 
-**[下载 v4.5.2 · Download for Windows x64](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.2/PRO2ControllerAssistant-v4.5.2-win-x64.exe)**　·　[源码与依赖 · Source & dependencies](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.2/PRO2ControllerAssistant-v4.5.2-source.zip)　·　[SHA-256](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.2/SHA256SUMS.txt)
+**[下载 v4.5.3 · Download for Windows x64](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.3/PRO2ControllerAssistant-v4.5.3-win-x64.exe)**　·　[源码与依赖 · Source & dependencies](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.3/PRO2ControllerAssistant-v4.5.3-source.zip)　·　[SHA-256](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.3/SHA256SUMS.txt)
 
 ![首次查找手柄 · 界面示例 / First-run discovery preview](docs/images/v4.5-discovery.png)
 
 ## 简体中文
 
-**v4.5.2** 修复主机模式在助手重启后等不到手柄的问题。已保存的无线 Pro2 超过 5 分钟仍可按键唤醒。
+**v4.5.3** 主机模式唤醒更快。已保存的无线 Pro2 通过快速检查后即可恢复游戏输入，助手在后台继续确认速率。
 
 支持 Windows 10 2004 及以上版本和 Windows 11，均需 x64。EXE 已包含 .NET。升级时先从托盘退出旧版。本机游玩需要 USBIP。若检查未通过，在「设置」选择已有的 `usbip.exe`，或点「修复 USBIP 驱动」并按提示操作。
 
@@ -58,9 +58,9 @@ Use your Switch 2 Pro or original Switch Pro Controller on Windows. Play on Stea
 
 ## English
 
-**[Download v4.5.2 for Windows x64](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.2/PRO2ControllerAssistant-v4.5.2-win-x64.exe)** · [What's new](docs/RELEASE-v4.5.2.md#english) · [简体中文](#简体中文)
+**[Download v4.5.3 for Windows x64](https://github.com/LeonChrome/XinHeLianSheng-Pro2-Bridge/releases/download/pro2-v4.5.3/PRO2ControllerAssistant-v4.5.3-win-x64.exe)** · [What's new](docs/RELEASE-v4.5.3.md#english) · [简体中文](#简体中文)
 
-**v4.5.2** keeps listening for a saved wireless Pro2 in Console mode after the app restarts, even if you wake the controller more than five minutes later.
+**v4.5.3** speeds up wake-up in Console mode. A saved wireless Pro2 can resume sending input after a quick check while the app verifies the report rate in the background.
 
 Requires 64-bit Windows 10 version 2004 or later, or Windows 11. The EXE includes .NET. If you're upgrading, quit the previous version from the system tray first. Local play requires USBIP. In **设置** (Settings), select an existing `usbip.exe` or choose **修复 USBIP 驱动** to start the installer.
 

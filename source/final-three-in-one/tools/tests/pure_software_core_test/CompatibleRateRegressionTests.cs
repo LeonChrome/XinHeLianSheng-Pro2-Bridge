@@ -35,18 +35,15 @@ internal static class CompatibleRateRegressionTests
 
     public static void Run(Action<bool, string> check)
     {
-        bool Play(double raw, double parsed, double age = 4, uint count = 1000) =>
-            Pro2GameplayRatePolicy.CanPlay(true, true, raw, parsed, count, count, age);
-        foreach (double hz in new[] { 60, 63.96, 66.4, 100, 119.9, 120, 133.3 })
-            check(Play(hz, hz), "real compatible rate playable " + hz);
-        foreach (double hz in new[] { 0, 20, 30, 59.99, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
-            check(!Play(hz, hz), "invalid/insufficient rate not invented " + hz);
+        bool Play(uint count, uint parsed, double age = 4) =>
+            Pro2GameplayRatePolicy.CanPlay(true, true, count, parsed, age);
+        check(Play(1, 1) && Play(2, 1) && Play(19, 19), "a fresh real report opens output before a rate can be computed");
+        check(!Play(0, 0) && !Play(1, 0) && !Play(0, 1), "no raw or no parsed report means no input");
         foreach (double age in new[] { -1, 500, 2000, double.NaN, double.PositiveInfinity })
-            check(!Play(66, 66, age), "stale/invalid age revokes start " + age);
-        check(Play(66, 66, 499.9) && !Play(66, 66, 4, 19) && Play(66, 66, 4, 20), "freshness and minimum sample boundaries");
-        check(!Play(133, 66) && !Play(66, 59) && !Play(double.NaN, 66), "raw/parsed integrity both necessary");
-        check(!Pro2GameplayRatePolicy.CanPlay(false, true, 66, 66, 100, 100, 4) &&
-            !Pro2GameplayRatePolicy.CanPlay(true, false, 66, 66, 100, 100, 4), "rate alone does not invent live transport");
+            check(!Play(1, 1, age), "stale/invalid age revokes start " + age);
+        check(Play(1, 1, 499.9), "freshness is independent of report rate");
+        check(!Pro2GameplayRatePolicy.CanPlay(false, true, 100, 100, 4) &&
+            !Pro2GameplayRatePolicy.CanPlay(true, false, 100, 100, 4), "rate alone does not invent live transport");
         var pureMode = typeof(MainViewModel).Assembly.GetType("Y700Switch2V60Viiper.PureSoftware133Mode")!;
         check(Pro2GameplayRatePolicy.HighRateAcceptanceHz == (double)pureMode.GetField("MinimumAcceptedHz")!.GetValue(null)! &&
             (bool)pureMode.GetProperty("IsEnabled")!.GetValue(null)!, "compatibility does not relax 133Hz quality or fresh-source-only mode");
@@ -146,7 +143,9 @@ internal static class CompatibleRateRegressionTests
             "cached 66Hz view-model policy never manufactures 133Hz " + i);
         check(source.Value.GetCompactCounters() == counters, "diagnostic reads do not produce input or subscribe anything");
         source.Set("liveRateMeasuredTicks", ticks - 16 * Stopwatch.Frequency);
-        check(!source.Value.IsGameplayReady && !source.Value.GetRateEvidence().RecentWindow, "expired window cannot retain old compatible frequency");
+        check(source.Value.IsGameplayReady && !source.Value.GetRateEvidence().RecentWindow, "fresh input survives expiry of rate evidence");
+        source.Set("lastParsedNotifyTicks", ticks - Stopwatch.Frequency);
+        check(!source.Value.IsGameplayReady, "expired input cannot be replayed");
     }
 
     private sealed class SourceScope : IDisposable

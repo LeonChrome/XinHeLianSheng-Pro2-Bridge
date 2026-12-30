@@ -8,6 +8,16 @@ namespace Y700Switch2V60Viiper;
 
 public sealed partial class MainViewModel
 {
+    private void RecheckSlotInputRate(Pro2BleInputSource source)
+    {
+        // The initial check may restore a preference if another pad slowed
+        // down. Never queue a measurement ahead of a connection or block input.
+        if (!source.IsVerifyingInputRate) { source.RecheckLiveRate(); return; }
+        if (!bleOperationGate.Wait(0)) return;
+        try { source.RecheckLiveRate(); }
+        finally { bleOperationGate.Release(); }
+    }
+
     private async Task WaitForReconnectCheckAsync(int slotIndex, CancellationToken token)
     {
         int index = Math.Clamp(slotIndex - 1, 0, reconnectWake.Length - 1);

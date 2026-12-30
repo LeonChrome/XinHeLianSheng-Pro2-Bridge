@@ -1,4 +1,4 @@
-# PRO2 Controller Assistant 4.5.3 · Bluetooth relay
+# PRO2 Controller Assistant 4.5.4 · Bluetooth relay
 
 [简体中文](INTEGRATED.md) · [User guide](../../../../README.md#english)
 
@@ -43,4 +43,4 @@ Open the session logs from **外发设置、反馈与 NFC** or go to `%LOCALAPPD
 
 If Windows does not restore the adapter automatically, find the matching session under `%LOCALAPPDATA%\PRO2WirelessReceiverControlBoard\radio\<timestamp>\` and run its `Restore-Bluetooth.cmd`.
 
-The v4.5.3 EXE includes the relay components. The runtime bundle includes the licenses for BTstack, btkeyLib and other dependencies. Builds containing BTstack are for personal, non-commercial use only. [Licenses and third-party components](../../../../NOTICE.md#english)
+The v4.5.4 EXE includes the relay components. The runtime bundle includes the licenses for BTstack, btkeyLib and other dependencies. Builds containing BTstack are for personal, non-commercial use only. [Licenses and third-party components](../../../../NOTICE.md#english)

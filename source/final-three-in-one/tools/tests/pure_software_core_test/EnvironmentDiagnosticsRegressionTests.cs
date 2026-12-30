@@ -52,14 +52,15 @@ internal static class EnvironmentDiagnosticsRegressionTests
         var flags = BindingFlags.Instance | BindingFlags.NonPublic;
         void Field(string name, object value) => typeof(Pro2BleInputSource).GetField(name, flags)!.SetValue(source, value);
         string offline = source.GetLinkDiagnosticText();
-        check(offline.Contains("BLE 物理连接：未连接") && offline.Contains("尚未通过"), "offline diagnostics honest");
+        check(offline.Contains("BLE 物理连接：未连接") && offline.Contains("速率验证：暂无实时输入"), "offline diagnostics honest");
         Field("transportConnected", true); Field("connectionPhase", Pro2ConnectionPhase.Measuring);
         Field("connectionIntervalUnits", (ushort)12); Field("connectionLatency", (ushort)0);
         Field("connectionLinkTimeout", (ushort)600); Field("connectionPreferenceStatus", "custom_7p5_Success");
         Field("fd2ReportRateStatus", "write_success"); Field("fd2ReportRateDescriptorHandle", (ushort)12);
-        check(source.GetLinkDiagnosticText().Contains("15.00 ms") && source.GetLinkDiagnosticText().Contains("6000 ms") &&
-            source.GetLinkDiagnosticText().Contains("正在测量") && source.GetLinkDiagnosticText().Contains("write_success"),
-            "cached interval, timeout and pending measurement displayed independently from request success");
+        string waiting = source.GetLinkDiagnosticText();
+        check(waiting.Contains("15.00 ms") && waiting.Contains("6000 ms") && waiting.Contains("write_success") &&
+            waiting.Contains("等待首帧有效输入") && waiting.Contains("60Hz 仅作优化参考") && !waiting.Contains("已通过 133Hz"),
+            "a successful request does not establish input availability or a verified high rate");
         var initial = source.GetCompactCounters();
         for (int i = 0; i < 50; i++) source.GetLinkDiagnosticText();
         check(source.GetCompactCounters() == initial && !source.IsRunning && source.GetCompactCounters().Parsed == 0,

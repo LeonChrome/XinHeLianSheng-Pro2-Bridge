@@ -33,7 +33,7 @@ public sealed partial class MainViewModel
     private void RefreshLowRateDiagnosis()
     {
         Pro2RateEvidence rate = inputSource.GetRateEvidence();
-        BleLowRateDiagnosis next = inputSource.IsVerifyingWakeRate && rate.GameplayReady
+        BleLowRateDiagnosis next = inputSource.IsVerifyingInputRate && (rate.GameplayReady || rate.ParsedCount == 0)
             ? BleLowRateDiagnosis.Hidden
             : BleLowRateDiagnoser.Evaluate(rate, BleCompatibilityInspector.Current, environmentSnapshot);
         string key = next.Visible ? next.Code + ":" + rate.GameplayReady + ":" + rate.IntervalUnits : "none";

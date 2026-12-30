@@ -365,11 +365,11 @@ internal static class Program
     private static void TestReleasePackaging()
     {
         var assembly = typeof(MainWindow).Assembly;
-        Check(assembly.GetName().Version == new Version(4,5,3,0), "v4.5.3 release assembly version");
-        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.5.3.0",
-            "v4.5.3 file version");
+        Check(assembly.GetName().Version == new Version(4,5,4,0), "v4.5.4 release assembly version");
+        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.5.4.0",
+            "v4.5.4 file version");
         Check(assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            is "4.5.3" or "4.5.3-ui-compatible", "v4.5.3 release metadata");
+            is "4.5.4" or "4.5.4-ui-compatible", "v4.5.4 release metadata");
         Check(Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,48,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,64,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(78,48,64),
@@ -875,22 +875,33 @@ internal static class Program
             var init = Pro2ConnectionPresentation.Create(Pro2ConnectionPhase.Initializing, true, false, busy, false);
             Check(init.Badge.Contains("已连接"), "transport shown before input readiness, busy=" + busy);
             var measuring = Pro2ConnectionPresentation.Create(Pro2ConnectionPhase.Measuring, true, false, busy, false);
-            Check(measuring.Badge.Contains("测速"), "measurement not hidden by global busy");
+            Check(measuring.Badge.Contains("等待输入") && measuring.Hint.Contains("首帧"),
+                "transport alone still waits for the first input");
             var slow = Pro2ConnectionPresentation.Create(Pro2ConnectionPhase.RateLimited, true, false, busy, true);
-            Check(slow.Badge.Contains("已连接") && slow.Badge.Contains("速率偏低"),
-                "connected slow link distinguished from disconnected");
-            var game = Pro2ConnectionPresentation.Create(Pro2ConnectionPhase.Ready, true, true, busy, true);
+            Check(slow.Badge.Contains("已连接") && slow.Badge.Contains("等待输入"),
+                "slow link without a fresh report waits for input, not speed");
+            var first = Pro2ConnectionPresentation.Create(Pro2ConnectionPhase.Measuring, true, false, busy, true, true);
+            Check(first.Badge.Contains("输入可用") && first.Title.Contains("后台测速") && !first.Title.Contains("可以游玩"),
+                "first input allows startup while measuring but does not claim a working virtual controller");
+            var playing = Pro2ConnectionPresentation.Create(Pro2ConnectionPhase.RateLimited, true, true, busy, true,
+                gameplayReady: true, verifyingInputRate: true);
+            Check(playing.Badge.Contains("游戏就绪") && playing.Title.Contains("后台测速") && !playing.Hint.Contains("133Hz"),
+                "an active output can forward real input during passive measurement");
+            var stalled = Pro2ConnectionPresentation.Create(Pro2ConnectionPhase.Ready, true, true, busy, true, false);
+            Check(stalled.Badge.Contains("等待输入"), "past high rate cannot mask an input stall");
+            var game = Pro2ConnectionPresentation.Create(Pro2ConnectionPhase.Ready, true, true, busy, true, true);
             Check(game.Badge == "游戏就绪", "busy does not mask ready input");
         }
         foreach (var phase in new[] { Pro2ConnectionPhase.Ready, Pro2ConnectionPhase.Measuring,
                      Pro2ConnectionPhase.RateLimited, Pro2ConnectionPhase.Initializing })
             Check(Pro2ConnectionPresentation.Create(phase, false, false, false, false).Badge == "连接已断开",
                 "stale phase cannot invent transport connection " + phase);
-        Check(!Pro2ConnectionPresentation.CanStartVirtual(true, true, false), "unusable slow BLE does not bypass output gate");
-        Check(Pro2ConnectionPresentation.CanStartVirtual(true, true, false, true), "compatible real input allows virtual output without 133Hz");
-        Check(!Pro2ConnectionPresentation.CanStartVirtual(true, false, false, true), "compatible rate cannot bypass disconnected source");
+        Check(!Pro2ConnectionPresentation.CanStartVirtual(true, true, false), "a transport without input cannot start output");
+        Check(Pro2ConnectionPresentation.CanStartVirtual(true, true, false, true), "a fresh report allows output before measurement");
+        Check(!Pro2ConnectionPresentation.CanStartVirtual(true, false, false, true), "old input cannot bypass disconnected source");
         Check(!Pro2ConnectionPresentation.CanStartVirtual(true, false, true), "disconnected input does not pass strict gate");
-        Check(Pro2ConnectionPresentation.CanStartVirtual(true, true, true), "verified input may start virtual mode");
+        Check(!Pro2ConnectionPresentation.CanStartVirtual(true, true, true), "past high rate cannot replace fresh input");
+        Check(Pro2ConnectionPresentation.CanStartVirtual(true, true, true, true), "verified and fresh input may start virtual mode");
     }
 
     private static async Task TestRateLimitedRetentionAsync()
@@ -906,7 +917,7 @@ internal static class Program
         Field("lastFd2InputTicks", last);
         bool retained = await (Task<bool>)typeof(Pro2BleInputSource)
             .GetMethod("EnsureUsableBlePerformanceAsync", flags)!
-            .Invoke(source, new object[] { new DirectProgress<string>(_ => { }), CancellationToken.None, false })!;
+            .Invoke(source, new object[] { new DirectProgress<string>(_ => { }), CancellationToken.None })!;
         Check(retained && source.IsPerformanceDegraded && !source.IsHighRateReady,
             "reported 16.4Hz preflight keeps usable link, fails high-rate gate");
         await source.DisposeAsync();
@@ -932,7 +943,7 @@ internal static class Program
         }
         Window(98);
         Check(!source.IsHighRateReady, "live 16.3Hz cannot be labeled high-rate");
-        Check(!source.IsGameplayReady, "live 16.3Hz not eligible for compatible game start");
+        Check(source.IsGameplayReady, "live 16.3Hz is usable without being classified as high rate");
         Window(798);
         Check(source.CurrentParsedRateHz is > 130 and < 134, "source rate uses recent measured window");
         Check(source.IsHighRateReady && source.ConnectionPhase == Pro2ConnectionPhase.Ready,
@@ -946,7 +957,8 @@ internal static class Program
         Check(!source.IsHighRateReady && source.ConnectionPhase == Pro2ConnectionPhase.RateLimited,
             "rate downgrade does not falsely preserve ready state");
         Check(source.IsRunning, "rate downgrade does not close live BLE source");
-        var runningLow = Pro2ConnectionPresentation.Create(Pro2ConnectionPhase.RateLimited, true, true, false, true);
+        var runningLow = Pro2ConnectionPresentation.Create(Pro2ConnectionPhase.RateLimited, true, true, false, true,
+            gameplayReady: source.IsGameplayReady);
         Check(runningLow.Hint.Contains("按真实输入速率转发") && runningLow.Hint.Contains("不补帧"),
             "runtime downgrade explained without false shutdown or synthetic rate");
         Window(396);
@@ -1407,15 +1419,14 @@ internal static class Program
         typeof(Pro2BleInputSource).GetMethod("SetConnectionPhase", sourceFlags)!
             .Invoke(source, new object[] { Pro2ConnectionPhase.Measuring });
         Pump(window);
-        Check(vm.CompactStateText == "已连接 · 正在测速", "real VM binding shows transport during verification");
-        Check(!vm.CompactCanConnect && vm.CompactConnectText == "正在测速…" &&
-            vm.CompactConnectionHint.Contains("协商"), "measurement UI cannot accidentally repeat the connect operation");
+        Check(vm.CompactStateText == "已连接 · 等待输入", "real VM binding waits for input after transport connection");
+        Check(!vm.CompactCanConnect && vm.CompactConnectText == "等待手柄输入" &&
+            vm.CompactConnectionHint.Contains("首帧"), "waiting for initial input cannot repeat the connect operation");
         typeof(Pro2BleInputSource).GetMethod("SetConnectionPhase", sourceFlags)!
             .Invoke(source, new object[] { Pro2ConnectionPhase.RateLimited });
         Pump(window);
-        Check(vm.CompactStateText == "已连接 · 速率偏低", "real VM binding shows low rate without disconnected label");
-        Check(vm.CompactConnectionHint.Contains("60Hz") && vm.CompactConnectionHint.Contains("恢复后自动继续"),
-            "low rate UI explicitly explains lack of game output and automatic recovery");
+        Check(vm.CompactStateText == "已连接 · 等待输入" && !vm.CompactCanConnect &&
+            !vm.CompactConnectionHint.Contains("60Hz"), "a rate classification alone cannot unblock a session without input");
         typeof(Pro2BleInputSource).GetField("transportConnected", sourceFlags)!.SetValue(source, false);
         typeof(Pro2BleInputSource).GetMethod("SetConnectionPhase", sourceFlags)!
             .Invoke(source, new object[] { Pro2ConnectionPhase.Offline });
@@ -1862,6 +1873,29 @@ internal static class Program
         window.Width = 1040; window.Height = 820;
         var tabs = (TabControl)window.FindName("MainTabs"); tabs.SelectedIndex = 0;
         var notice = (Border)window.FindName("LowRateNotice");
+        var primary = vm.Pro2Slots[0];
+        void FirstInput()
+        {
+            Source("connectionPhase", Pro2ConnectionPhase.RateLimited);
+            Source("initialRateVerificationPending", true);
+            Source("liveRateMeasuredTicks", 0L);
+            Source("rateAccepted", false);
+            Source("updates", 1u); Source("rawNotifyCount", 1u);
+            Source("fd2InputNotifyCount", 1u); Source("fd2InputParsedCount", 1u);
+            ((BleRateStabilityMonitor)typeof(Pro2BleInputSource).GetField("rateStability", flags)!.GetValue(source)!).Reset();
+            Source("lastParsedNotifyTicks", Stopwatch.GetTimestamp());
+            vm.ResetCompactTelemetrySample();
+            vm.RefreshCompactTelemetry(); Pump(window);
+        }
+        FirstInput();
+        Check(vm.CompactCanConnect && vm.CompactConnectText == "进入游戏" && vm.CompactStateText.Contains("输入可用") &&
+            !vm.HasLowRateWarning && !notice.IsVisible && !source.IsHighRateReady && vm.CompactInputRate == "—",
+            "first parsed report permits game entry with no completed speed window or low-rate alarm");
+        Check(primary.RateSummary.Contains("后台测速") && primary.DisplayStatus.Contains("输出未就绪") &&
+            vm.EnvironmentReportText.Contains("速率验证：正在后台测速") && !vm.CompactConnectionTitle.Contains("可以游玩"),
+            "slot and diagnostics keep measured rate and virtual readiness separate");
+        Save(window, "ui-home-first-input.png");
+        Source("initialRateVerificationPending", false);
         Rate(66.4, false);
         Check(vm.CompactCanConnect && vm.CompactConnectText == "进入游戏" && source.IsGameplayReady && !source.IsHighRateReady,
             "real 66Hz source binding unlocks game entry without high-rate claim");
@@ -1878,26 +1912,55 @@ internal static class Program
             s.ComputedVerticalScrollBarVisibility != Visibility.Visible), "default home fits 66Hz notice and modes without scrolling: " +
             string.Join("; ", Descendants<ScrollViewer>(tabs).Where(s => s.IsVisible).Select(s =>
                 $"{s.Name}: extent={s.ExtentHeight:F1}, viewport={s.ViewportHeight:F1}, mode={s.VerticalScrollBarVisibility}, scroll={s.ComputedVerticalScrollBarVisibility}")));
-        var sessionBefore = vm.Pro2Slots[0].Session;
-        vm.Running = true; Rate(66.4, false);
-        Check(vm.CompactConnectionTitle.Contains("可以游玩") && vm.CompactConnectionHint.Contains("不补帧"),
-            "running compatible mode explained without claiming missing game output");
-        Save(window, "ui-home-66hz-running.png");
-        var beforeCounters = source.GetCompactCounters();
-        for (int i = 0; i < 50; i++) vm.RefreshCompactTelemetry();
-        Check(source.GetCompactCounters() == beforeCounters && vm.Pro2Slots[0].Session == sessionBefore,
-            "diagnostic refresh never generates reports or rebuilds virtual session");
-        Rate(133.3, true);
-        Check(!vm.HasLowRateWarning && !notice.IsVisible && vm.CompactStateText == "游戏就绪" && vm.Running &&
-            ReferenceEquals(source, vm.Pro2Slots[0].InputSource) && vm.Pro2Slots[0].Session == sessionBefore,
-            "133Hz recovery hides home warning while retaining source and session identity");
-        Check(vm.BleStabilitySummary.Contains("高速稳定"), "home confirmed high-rate health comes from independent valid windows");
-        Check(!vm.EnvironmentReportText.Contains("低速判定"), "recovered diagnostics no longer export obsolete warning");
-        Save(window, "ui-home-133hz-running.png");
-        vm.Running = false; Rate(20, false);
-        Check(!vm.CompactCanConnect && vm.CompactConnectText == "等待输入恢复" && vm.HasLowRateWarning,
-            "20Hz remains measured and waits instead of inventing playable 66Hz");
-        Save(window, "ui-home-20hz-waiting.png");
+        var fixture = new ViiperBridgeSession(new("localhost", 65530), ViiperDeviceProfile.Pro1,
+            new DirectProgress<string>(_ => { }));
+        try
+        {
+            vm.Running = true;
+            FirstInput();
+            Check(!vm.CompactConnectionTitle.Contains("可以游玩"), "global running state cannot assert primary output readiness");
+            primary.Session = fixture; primary.VirtualDeviceRunning = true;
+            FirstInput();
+            Check(vm.HasVirtualOutputWarning && vm.CompactConnectText == "虚拟输出待就绪" &&
+                !vm.CompactStateText.Contains("游戏就绪"), "pending USB output takes precedence over passive measurement");
+            typeof(ViiperBridgeSession).GetField("outputHealth", flags)!.SetValue(fixture,
+                new VirtualOutputHealth(VirtualOutputState.Ready, "虚拟手柄已就绪", "fixture"));
+            FirstInput();
+            Check(vm.CompactConnectionTitle.Contains("可以游玩") && vm.CompactConnectionTitle.Contains("后台测速") &&
+                primary.DisplayStatus.Contains("游戏就绪") && !vm.HasLowRateWarning,
+                "first report can reach an already-ready virtual controller before rate verification");
+            Save(window, "ui-home-first-input-running.png");
+            Source("initialRateVerificationPending", false);
+            Rate(66.4, false);
+            Check(vm.CompactConnectionTitle.Contains("可以游玩") && vm.CompactConnectionHint.Contains("不补帧"),
+                "running compatible mode explained without claiming missing game output");
+            Save(window, "ui-home-66hz-running.png");
+            var beforeCounters = source.GetCompactCounters();
+            for (int i = 0; i < 50; i++) vm.RefreshCompactTelemetry();
+            Check(source.GetCompactCounters() == beforeCounters && primary.Session == fixture,
+                "diagnostic refresh never generates reports or rebuilds virtual session");
+            Rate(133.3, true);
+            Check(!vm.HasLowRateWarning && !notice.IsVisible && vm.CompactStateText == "游戏就绪" && vm.Running &&
+                ReferenceEquals(source, primary.InputSource) && primary.Session == fixture,
+                "133Hz recovery hides home warning while retaining source and session identity");
+            Check(vm.BleStabilitySummary.Contains("高速稳定"), "home confirmed high-rate health comes from independent valid windows");
+            Check(!vm.EnvironmentReportText.Contains("低速判定"), "recovered diagnostics no longer export obsolete warning");
+            Save(window, "ui-home-133hz-running.png");
+            Source("lastParsedNotifyTicks", Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+            vm.RefreshCompactTelemetry(); Pump(window);
+            Check(vm.CompactStateText.Contains("等待输入") && primary.RateSummary.Contains("输入停顿"),
+                "a stopped input stream revokes gameplay status even with a ready USB device and past high rate");
+        }
+        finally
+        {
+            primary.VirtualDeviceRunning = false; primary.Session = null; vm.Running = false;
+            fixture.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+        Rate(20, false);
+        Check(vm.CompactCanConnect && vm.CompactConnectText == "进入游戏" && vm.HasLowRateWarning &&
+            vm.LowRateMeasuredSummary.Contains(20d.ToString("F1")) && !vm.LowRateTitle.Contains("可以游玩") && !source.IsHighRateReady,
+            "20Hz permits game entry, retains the actual low-rate warning and does not imply output is already active");
+        Save(window, "ui-home-20hz-entry.png");
     }
 
     private static void Pump(Window window)

@@ -7,29 +7,34 @@ public enum Pro2ConnectionPhase
 
 public sealed record Pro2ConnectionPresentation(string Badge, string Title, string Hint)
 {
+    // A previously accepted rate cannot stand in for a fresh input report.
     public static bool CanStartVirtual(bool strict, bool live, bool rateAccepted, bool gameplayReady = false) =>
-        !strict || live && (rateAccepted || gameplayReady);
+        !strict || live && gameplayReady;
 
     public static Pro2ConnectionPresentation Create(Pro2ConnectionPhase phase,
-        bool transportConnected, bool virtualRunning, bool busy, bool reconnecting, bool gameplayReady = false)
+        bool transportConnected, bool virtualRunning, bool busy, bool reconnecting, bool gameplayReady = false,
+        bool verifyingInputRate = false)
     {
-        if (!transportConnected &&
-            phase is Pro2ConnectionPhase.Ready or Pro2ConnectionPhase.RateLimited or
-                Pro2ConnectionPhase.Measuring or Pro2ConnectionPhase.Initializing)
+        bool inputPhase = phase is Pro2ConnectionPhase.Ready or Pro2ConnectionPhase.RateLimited or
+            Pro2ConnectionPhase.Measuring;
+        if (!transportConnected && (inputPhase || phase == Pro2ConnectionPhase.Initializing))
             return new("连接已断开", "手柄连接已断开", "物理连接已中断，不能将旧状态显示为已连接。");
+        if (transportConnected && !gameplayReady && (inputPhase || verifyingInputRate))
+            return new("已连接 · 等待输入", "蓝牙已连接，等待手柄输入",
+                virtualRunning ? "收到新的有效输入后会继续转发，无需等待测速。" :
+                    "收到首帧有效输入即可响应，无需等待测速完成。");
+        if (transportConnected && gameplayReady && (verifyingInputRate || phase == Pro2ConnectionPhase.Measuring))
+            return virtualRunning
+                ? new("游戏就绪 · 测速中", "可以游玩，正在后台测速", "按真实输入速率转发，不补帧。")
+                : new("输入可用 · 测速中", "已收到手柄输入，正在后台测速", "虚拟手柄尚未就绪，进入游戏无需等待测速完成。");
         if (phase == Pro2ConnectionPhase.RateLimited)
-            return new(gameplayReady ? "可用 · 建议优化" : "已连接 · 速率偏低",
-                virtualRunning ? "可以游玩，建议优化蓝牙" : gameplayReady ? "手柄可用，正在准备游戏" : "输入速率偏低，等待恢复",
-                virtualRunning
-                    ? "按真实输入速率转发，不补帧。下方可查看低速原因线索与优化建议。"
-                    : gameplayReady ? "已达到兼容游玩速率，无需等待 133Hz；仍建议优化蓝牙，降低输入间隔。"
-                    : "BLE 已连接，但输入尚未达到 60Hz 兼容门槛，游戏输出暂不启动；恢复后自动继续。");
+            return virtualRunning
+                ? new("可用 · 建议优化", "可以游玩，建议优化蓝牙", "按真实输入速率转发，不补帧。下方可查看优化建议。")
+                : new("可用 · 建议优化", "手柄输入可用，建议优化蓝牙", "无需等待提速即可进入游戏。");
         if (phase == Pro2ConnectionPhase.Ready)
             return virtualRunning
                 ? new("游戏就绪", "已连接，开始游戏吧", "切换兼容模式无需重新配对手柄。")
-                : new("手柄已连接", "手柄已连接", "输入验收已通过，正在准备所选游戏模式。");
-        if (phase == Pro2ConnectionPhase.Measuring)
-            return new("已连接 · 正在测速", "蓝牙已连接，正在验证输入", "初始低速可能是蓝牙参数协商过程，并非最终结果。测速与优化通常需要数十秒，验收通过后自动进入游戏。");
+                : new("手柄已连接", "已收到手柄输入", "虚拟手柄尚未就绪。");
         if (transportConnected || phase == Pro2ConnectionPhase.Initializing)
             return new("蓝牙已连接 · 初始化", "蓝牙已连接", "正在初始化手柄和订阅 FD2 输入，请稍候。");
         if (phase == Pro2ConnectionPhase.Connecting)

@@ -18,7 +18,8 @@ public static class BleLowRateDiagnoser
         BleRateStabilitySnapshot? health = rate.Stability;
         bool healthObserved = health is { HasValidWindow: true };
         bool healthy = healthObserved ? health!.IsStableHighRate :
-            rate.HighRate && rate.Fd2Hz >= 128 && rate.ParsedHz >= 128;
+            rate.HighRate && rate.Fd2Hz >= Pro2GameplayRatePolicy.HighRateAcceptanceHz &&
+                rate.ParsedHz >= Pro2GameplayRatePolicy.HighRateAcceptanceHz;
         if (!rate.Connected || !rate.Running || (healthy && fresh) ||
             (healthObserved && health!.IsRecent && !health.ShouldWarnLowRate && fresh &&
                 rate.DescriptorStatus == "write_success" && rate.ParsedHz >= rate.Fd2Hz * .9) ||
@@ -55,14 +56,14 @@ public static class BleLowRateDiagnoser
         if (healthObserved)
             evidence += "\n持续监测：" + health!.State + "；有效窗口：" + health.ValidWindowCount +
                 "；测量时长：" + health.ValidMeasuredSeconds.ToString("F1") + "s；高速健康门槛：" + health.HighRateThresholdHz +
-                "Hz（60Hz 可游玩；120Hz 仅用于保留已有 7.5ms 连接）" +
+                $"Hz（{Pro2GameplayRatePolicy.RecommendedMinimumHz}Hz 仅作优化参考，{Pro2GameplayRatePolicy.NearTargetHz}Hz 用于保留已有 7.5ms 连接）" +
                 "\n本次连接有效窗口最低 / 最高：" + Number(health.SessionMinimumHz ?? double.NaN) + " / " +
                 Number(health.SessionMaximumHz ?? double.NaN) + "Hz；低速窗口：" + health.LowWindowCount +
                 "；时间戳不能独立证明空口丢包或电源故障。";
-        string title = rate.GameplayReady ? "可以游玩，建议优化蓝牙" : "输入偏低，暂未达到兼容门槛";
+        string title = rate.GameplayReady ? "手柄输入可用，建议优化蓝牙" : "等待手柄输入恢复";
         BleLowRateDiagnosis Result(string code, string summary, string advice, bool offer = false) =>
             new(true, code, title, summary, advice, evidence, offer);
-        if (!double.IsFinite(rate.LastInputAgeMs) || rate.LastInputAgeMs >= 500)
+        if (!fresh)
             return Result("input_stalled", "已确认：当前真实输入有停顿，不能用过去的频率代表现在。",
                 "检查手柄是否仍开机、距离和干扰；若持续停顿，保存诊断，不要反复修改连接参数。");
         if (double.IsFinite(rate.Fd2Hz) && double.IsFinite(rate.ParsedHz) && rate.Fd2Hz > 0 && rate.ParsedHz < rate.Fd2Hz * .9)
@@ -104,7 +105,7 @@ public static class BleLowRateDiagnoser
             return Result("connection_interval_matches_rate", "已确认：系统报告 " + (rate.IntervalUnits * 1.25).ToString("F2") +
                 "ms 连接间隔，和当前通知频率吻合。优先排查连接参数协商。",
                 win10 ? "已配置的默认值未能保证这次连接更快；核对重启记录、驱动和实际 Notify，勿重复盲写。" :
-                    rate.Win11Route == "AdaptiveBoundedPresets" ? "程序已按真实输入尝试本次连接的有限预设；查看测试结果与驱动信息。当前速率可游玩时继续保留连接，不反复重启蓝牙或改写系统。" :
+                    rate.Win11Route == "AdaptiveBoundedPresets" ? "已按真实输入测试本次连接的有限预设。请查看测试结果与驱动信息，输入持续更新时可保留连接。" :
                     rate.Win11Route == "UnvalidatedEnvironment" ? "跨适配器型号、驱动版本的有限预设已开放；可启用自动优化或手动尝试一次有限预设，优先请求 7.5ms 并比较真实输入。不要求旧版白名单，不修改驱动。" :
                     "查看参数请求结果与官方蓝牙驱动版本；API 返回成功不保证对端实际持续采用 7.5ms。");
         if (rate.HandlerSamples > 0 && rate.HandlerAverageUs >= 4000)
@@ -121,7 +122,7 @@ public static class BleLowRateDiagnoser
             return Result(compatibility.ApiProbeSucceeded ? "win11_parameter_api_unavailable" : "win11_parameter_api_unknown",
                 compatibility.ApiProbeSucceeded ? "已确认：当前 Win11 环境未提供可用的公开连接参数请求 API。" :
                     "Win11 API 探测失败，不能断言系统不支持连接参数请求。",
-                "保留真实输入和兼容游玩；先检查官方系统组件与蓝牙驱动，再导出诊断。不会套用 Win10 注册表配置。");
+                "可继续使用当前输入。先检查官方系统组件与蓝牙驱动，再导出诊断。不会套用 Win10 注册表配置。");
         if (rate.Gaps.Samples > 0 && Math.Abs(rate.Gaps.P50Ms - 15) <= 1.5 && rate.Fd2Hz >= 55 && rate.Fd2Hz <= 75)
             return Result("notify_15ms_inferred", "线索：真实 Notify 呈约 15ms 节奏，与约 66Hz 相符；这不是直接读取的连接间隔。",
                 "重点检查连接参数协商和官方蓝牙驱动；只凭时间戳无法确定是哪一层限制了速率。");

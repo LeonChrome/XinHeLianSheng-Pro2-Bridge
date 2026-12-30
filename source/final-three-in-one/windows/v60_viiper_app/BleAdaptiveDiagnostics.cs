@@ -216,6 +216,9 @@ public static class BleAdaptiveDiagnostics
 
     public static string ExplainCode(string? code) => code switch
     {
+        "passive_input_observed" => "输入已开放。后台监测未确认高速，继续按实际速率转发。",
+        "fast_real_input_verified" => "两段真实输入均达到高速标准。",
+        "fast_minimum_interval_retained" => "已保留 7.5ms 请求，继续监测实际输入。",
         "wake_gameplay_only" => "唤醒短窗已通过，手柄输入已恢复。高速状态以后台持续监测为准。",
         "wake_standard_observation" => "唤醒短窗未通过，已转入常规检测。",
         "native_measurement_not_ready" => "原连接测量窗口无效，未进行参数预设测试。",
@@ -227,8 +230,8 @@ public static class BleAdaptiveDiagnostics
         "win11_bounded_presets" => "Win11 有限预设测试。",
         "request_rejected" => "运行器记录请求未接受；具体 API 状态见本组请求。",
         "target_reached" => "本窗口达高速门槛，仍需复核。",
-        "playable_improvement" => "真实输入改善并达到游玩门槛，尚未达高速门槛。",
-        "partial_improvement" => "输入部分改善，尚未达到游玩门槛。",
+        "playable_improvement" => "真实输入改善，已达到建议速率。",
+        "partial_improvement" => "输入部分改善，仍低于建议速率。",
         "stability_improvement" => "频率相近，但间隙统计改善。",
         "incumbent_is_better" or "no_meaningful_improvement" => "本方案没有优于已保留路线。",
         "measured_rate_regressed" => "输入频率下降，不保留本方案。",

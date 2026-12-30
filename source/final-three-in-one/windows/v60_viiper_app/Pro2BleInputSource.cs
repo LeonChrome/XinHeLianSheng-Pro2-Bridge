@@ -64,8 +64,14 @@ public sealed partial class Pro2BleInputSource :
     private volatile Pro2ConnectionPhase connectionPhase;
     private volatile bool transportConnected;
     private volatile bool rateAccepted;
-    private volatile bool wakeVerificationPending;
-    public bool IsVerifyingWakeRate => wakeVerificationPending && IsRunning && transportConnected;
+    // Interactive slots and isolated measurement tools have different start contracts.
+    internal bool StartOnFirstInput { get; init; }
+    private volatile bool initialRateVerificationPending;
+    private TaskCompletionSource<bool>? firstCommittedFd2;
+    private Windows.Foundation.TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs>? fd2Handler;
+    private Win10BleDiagnosticCapture? startupRateCapture;
+    private bool checkInitialPreference;
+    public bool IsVerifyingInputRate => initialRateVerificationPending && IsRunning && transportConnected;
     private long liveRateProbeTicks;
     private uint liveRateProbeRaw, liveRateProbeParsed;
     private double liveParsedRateHz;
@@ -87,9 +93,19 @@ public sealed partial class Pro2BleInputSource :
         bool recovered = false;
         bool downgraded = false;
         string windowMessage = "";
+        Win10BleDiagnosticSamples? initialSamples = null;
+        bool completingInitial = false;
+        // Run once from the live guard, after returning control to the caller.
+        if (initialRateVerificationPending && checkInitialPreference && !IsReadingNfc &&
+            device is { } owner && connectionProgress is { } progress)
+        {
+            checkInitialPreference = false;
+            try { ReassertInitialPreferenceIfNeeded(owner, progress); }
+            catch (Exception error) { progress.Report("[BLE_INPUT] preference_check=" + error.GetType().Name); }
+        }
         lock (gate)
         {
-            if (!IsRunning) return;
+            if (!IsRunning || !transportConnected) return;
             long now = Stopwatch.GetTimestamp();
             if (liveRateProbeTicks == 0 || fd2InputNotifyCount < liveRateProbeRaw ||
                 fd2InputParsedCount < liveRateProbeParsed)
@@ -126,7 +142,7 @@ public sealed partial class Pro2BleInputSource :
                     parsedHz < BleFastConnectionPolicy.WarmHighCandidateMinimumHz ? Math.Min(2, fastMinimumIntervalLowWindows + 1) : 0;
                 windowMessage += " minimum_interval_retained=true below120_windows=" + fastMinimumIntervalLowWindows;
             }
-            bool completingWake = wakeVerificationPending;
+            completingInitial = initialRateVerificationPending;
             double minimum = Pro2GameplayRatePolicy.HighRateAcceptanceHz;
             if (rawHz >= minimum && parsedHz >= minimum &&
                 Stopwatch.GetElapsedTime(lastParsedNotifyTicks, now).TotalMilliseconds < 500)
@@ -147,21 +163,24 @@ public sealed partial class Pro2BleInputSource :
                 if (fastMinimumIntervalAdmitted && rawHz >= 120 && parsedHz >= 120)
                     compatibilityOptimizationSummary = "当前输入可游玩 · 保持 7.5ms，继续观察，不重复轮测";
             }
-            if (completingWake)
+            if (completingInitial)
             {
-                bool playable = Pro2GameplayRatePolicy.CanPlay(IsRunning, transportConnected, rawHz, parsedHz,
-                    fd2InputNotifyCount, fd2InputParsedCount, Stopwatch.GetElapsedTime(lastParsedNotifyTicks, now).TotalMilliseconds);
-                compatibilityOptimizationSummary = rateAccepted ? "唤醒后已确认高速输入" :
-                    playable ? "唤醒后已恢复输入 · 当前为兼容速率" : "唤醒后输入偏低，请查看蓝牙诊断";
-                if (activeAdaptiveDiagnosticCapture is { Snapshot.FinalCode: "wake_gameplay_only" } wake)
-                {
-                    wake.Snapshot = wake.Snapshot with { Stage = compatibilityOptimizationSummary +
-                        $" · 首个监测窗口 FD2 / Parsed {rawHz:F1} / {parsedHz:F1} Hz" };
-                    PublishAdaptiveEvidenceNoLock(wake);
-                }
-                windowMessage += " wake_verified_window=true playable=" + playable + " high=" + rateAccepted;
-                wakeVerificationPending = false;
+                initialSamples = startupRateCapture?.Snapshot(now, true, transportConnected);
+                startupRateCapture = null;
+                compatibilityOptimizationSummary = rateAccepted ? "已确认高速输入" :
+                    Math.Min(rawHz, parsedHz) >= Pro2GameplayRatePolicy.RecommendedMinimumHz
+                    ? "按实际速率转发，可优化蓝牙" : "输入速率偏低，建议优化蓝牙";
+                windowMessage += " first_passive_window=true high=" + rateAccepted;
             }
+        }
+        if (completingInitial)
+        {
+            try { FinishPassiveInputCheck(initialSamples); }
+            catch (Exception error)
+            {
+                connectionProgress?.Report("[BLE_INPUT] passive_check_error=" + error.GetType().Name + " input_retained=true");
+            }
+            finally { initialRateVerificationPending = false; }
         }
         connectionProgress?.Report(windowMessage);
         connectionProgress?.Report(protocolAudit.Summary(Stopwatch.GetTimestamp()));
@@ -174,7 +193,7 @@ public sealed partial class Pro2BleInputSource :
             lock (writeGate)
                 connectionProgress?.Report("[PRO2_RUMBLE_HOLD] " + ordinaryRumbleHold.Telemetry);
         }
-        if (downgraded) SetConnectionPhase(Pro2ConnectionPhase.RateLimited);
+        if (downgraded || (completingInitial && !rateAccepted)) SetConnectionPhase(Pro2ConnectionPhase.RateLimited);
         if (recovered)
         {
             SetConnectionPhase(Pro2ConnectionPhase.Ready);
@@ -1383,7 +1402,7 @@ public sealed partial class Pro2BleInputSource :
             ObserveWindowsConnectionParameters(opened, progress);
             // Session/GATT operations already await their own completion. Keep
             // the historical pause for isolated diagnostics only.
-            if (!AutoOptimizeBleEnabled) await Task.Delay(500, cancellationToken);
+            if (!StartOnFirstInput && !AutoOptimizeBleEnabled) await Task.Delay(500, cancellationToken);
             if (!candidate.IsManualSelection && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) &&
                 BleCompatibilityInspector.Current.Plan.CanRequestPreferredParameters)
                 TryRequestWindows11ThroughputPreference(opened, "initial", progress);
@@ -1544,25 +1563,30 @@ public sealed partial class Pro2BleInputSource :
             return false;
         }
 
-        fd2Characteristic.ValueChanged += OnNotifyValueChanged;
+        // Each subscription owns its completion signal. An in-flight callback from a
+        // previous connection must not publish a frame into the new session.
+        var firstFrame = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (gate) firstCommittedFd2 = firstFrame;
+        fd2Handler = (sender, args) => OnNotifyValueChanged(sender, args, firstFrame);
+        fd2Characteristic.ValueChanged += fd2Handler;
         ConnectionStage("FD2 通知订阅");
         if (!await SubscribeAsync(fd2Characteristic, "fd2-exclusive", progress, cancellationToken))
         {
-            fd2Characteristic.ValueChanged -= OnNotifyValueChanged;
+            fd2Characteristic.ValueChanged -= fd2Handler;
+            fd2Handler = null;
             return false;
         }
 
         progress.Report("[PRO2_FD2_INPUT] exclusive FD2 enabled; waiting for a parsed report with live IMU.");
         ConnectionStage("FD2 输入验收");
-        if (await WaitForFd2MotionAsync(TimeSpan.FromSeconds(6), cancellationToken))
+        if (await WaitForFd2MotionAsync(firstFrame.Task, TimeSpan.FromSeconds(6), cancellationToken))
         {
             progress.Report("[BLE_CONNECT_TIMING] first_fd2_ms=" +
                 Stopwatch.GetElapsedTime(connectionStarted).TotalMilliseconds.ToString("F0") +
                 " scope=opened_candidate_to_live_fd2 scan_excluded=true");
-            SetConnectionPhase(Pro2ConnectionPhase.Measuring);
-            bool wakeCandidate = candidate.IsWakeAdvertisement && gattSelectionMode == "uuid_exact" &&
-                fd2ReportRateStatus == "write_success" && !customConnectionParameterExperiment;
-            if (!await EnsureUsableBlePerformanceAsync(progress, cancellationToken, wakeCandidate))
+            bool interactive = StartOnFirstInput && !customConnectionParameterExperiment;
+            if (!interactive) SetConnectionPhase(Pro2ConnectionPhase.Measuring);
+            if (!interactive && !await EnsureUsableBlePerformanceAsync(progress, cancellationToken))
             {
                 RecordConnectionFailure(transportConnected?"input_rate_below_live":"link_disconnected",MetricsSummary);
                 progress.Report("[FD2_ACCEPTANCE] result=rejected transport_connected="+transportConnected+" "+MetricsSummary);
@@ -1575,16 +1599,11 @@ public sealed partial class Pro2BleInputSource :
                 return false;
             }
 
-            lock (gate)
+            if (!CommitFirstLiveFrame(firstFrame, interactive)) return false;
+            if (interactive)
             {
-                // Initialization notifications validate the link but must not
-                // become a delayed gameplay backlog.
-                sequentialInput.ResetTo(latest, lastParsedNotifyTicks);
-                disconnectSignalCaptured = false;
-                pendingDisconnectSignal = null;
-                connectionSequence++;
-                IsRunning = true;
-                lastUserActivityTicks = Stopwatch.GetTimestamp();
+                progress.Report("[BLE_INPUT] first_frame=true wake=" + candidate.IsWakeAdvertisement +
+                    " rate_wait_skipped=true passive_check=true high_verified=false synthetic_reports=0");
             }
             SetConnectionPhase(rateAccepted ? Pro2ConnectionPhase.Ready : Pro2ConnectionPhase.RateLimited);
             progress.Report("[BLE_CONNECT_TIMING] usable_input_ms=" +
@@ -2714,8 +2733,10 @@ public sealed partial class Pro2BleInputSource :
     public bool IsStickCalibrationCaptureActive =>
         parser.IsStickCalibrationCaptureActive;
 
-    private void OnNotifyValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)
+    private void OnNotifyValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args,
+        TaskCompletionSource<bool> subscription)
     {
+        if (!ReferenceEquals(Volatile.Read(ref firstCommittedFd2), subscription)) return;
 #if PRO2_OUTPUT_ISOLATION_EXPERIMENT
         // Not compiled into normal releases. The raw-only branch is a controlled
         // diagnostic, never a gameplay receiver: it deliberately does not parse
@@ -2747,15 +2768,26 @@ public sealed partial class Pro2BleInputSource :
         byte[] data = ReadBuffer(args.CharacteristicValue);
         long nowTicks = Stopwatch.GetTimestamp();
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        bool isFd2 = sender.Uuid == NotifyFd2Uuid;
-        bool isPrimary = sender.Uuid == NotifyLegacyUuid;
-        if (isFd2)
+        Guid uuid = sender.Uuid;
+        double callbackAgeMs = double.NaN;
+        if (uuid == NotifyFd2Uuid)
         {
-            double callbackAgeMs;
             try { callbackAgeMs = (now - args.Timestamp).TotalMilliseconds; }
-            catch { callbackAgeMs = double.NaN; }
-            protocolAudit.RecordFd2(data, nowTicks, callbackAgeMs);
+            catch { /* optional delivery timestamp */ }
         }
+        ConsumeNotification(subscription, uuid, uuid == NotifyLegacyUuid ? sender.AttributeHandle : (ushort)0,
+            data, nowTicks, now, callbackAgeMs);
+    }
+
+    // Keep the WinRT boundary separate from parsing and queue publication so
+    // synthetic notification tests exercise the same code as the radio.
+    private void ConsumeNotification(TaskCompletionSource<bool> subscription, Guid uuid, ushort primaryHandle,
+        byte[] data, long nowTicks, DateTimeOffset now, double callbackAgeMs)
+    {
+        if (!ReferenceEquals(Volatile.Read(ref firstCommittedFd2), subscription)) return;
+        bool isFd2 = uuid == NotifyFd2Uuid;
+        bool isPrimary = uuid == NotifyLegacyUuid;
+        if (isFd2) protocolAudit.RecordFd2(data, nowTicks, callbackAgeMs);
         string reportType = isFd2
             ? "fd2"
             : isPrimary
@@ -2769,11 +2801,13 @@ public sealed partial class Pro2BleInputSource :
         bool logFirstPrimary = false;
         lock (gate)
         {
+            if (!ReferenceEquals(firstCommittedFd2, subscription)) return;
             sourceAgeMs = latestAt == default
                 ? 0
                 : Math.Max(0, (now - latestAt).TotalMilliseconds);
             rawNotifyCount++;
             activeBleDiagnosticCapture?.RecordRawPayload(nowTicks, isFd2,data);
+            startupRateCapture?.RecordRaw(nowTicks, isFd2);
             runtimeBatteryCapture?.RecordRaw(nowTicks, isFd2);
             parseSeq = rawNotifyCount;
             if (lastRawNotifyTicks != 0)
@@ -2828,7 +2862,7 @@ public sealed partial class Pro2BleInputSource :
             if (lastNotifySummaryTicks == 0 ||
                 nowTicks - lastNotifySummaryTicks >= Stopwatch.Frequency)
             {
-                lastNotifySummary = sender.Uuid + " len=" + data.Length +
+                lastNotifySummary = uuid + " len=" + data.Length +
                                     " head=" + ShortHex(data, 24);
                 lastNotifySummaryTicks = nowTicks;
             }
@@ -2839,8 +2873,8 @@ public sealed partial class Pro2BleInputSource :
         if (logFirstPrimary)
         {
             connectionProgress?.Report(
-                "[PRO2_PRIMARY_INPUT] first handle=0x" + sender.AttributeHandle.ToString("X4") +
-                " uuid=" + sender.Uuid +
+                "[PRO2_PRIMARY_INPUT] first handle=0x" + primaryHandle.ToString("X4") +
+                " uuid=" + uuid +
                 " len=" + data.Length +
                 " raw_hex=" + Convert.ToHexString(data));
         }
@@ -2866,6 +2900,7 @@ public sealed partial class Pro2BleInputSource :
             bool logFd2Failure = false;
             lock (gate)
             {
+                if (!ReferenceEquals(firstCommittedFd2, subscription)) return;
                 parseFailCount++;
                 if (isFd2 && !fd2FirstParseFailureLogged)
                 {
@@ -2902,6 +2937,7 @@ public sealed partial class Pro2BleInputSource :
 
         lock (gate)
         {
+            if (!ReferenceEquals(firstCommittedFd2, subscription)) return;
             if (isPrimary) primaryInputParsedCount++;
             if (isFd2) fd2InputParsedCount++;
         }
@@ -2924,6 +2960,7 @@ public sealed partial class Pro2BleInputSource :
 
         lock (gate)
         {
+            if (!ReferenceEquals(firstCommittedFd2, subscription)) return;
             if (isFd2 && Pro2ChargeStatus.TryDecodeFd2(data, out var passiveCharge))
             {
                 chargeStatus = passiveCharge;
@@ -2965,6 +3002,7 @@ public sealed partial class Pro2BleInputSource :
         double parsedBleHz;
         lock (gate)
         {
+            if (!ReferenceEquals(firstCommittedFd2, subscription)) return;
             filterResult = stickProcessingMode == StickProcessingMode.RawDirect
                 ? new Pro2InputFilterResult(state, state, Array.Empty<Pro2AxisFilterEvent>())
                 : inputStability.Process(state, nowTicks);
@@ -2980,6 +3018,7 @@ public sealed partial class Pro2BleInputSource :
             updates++;
             stateSeq = updates;
             activeBleDiagnosticCapture?.RecordParsed(nowTicks, isFd2);
+            startupRateCapture?.RecordParsed(nowTicks, isFd2);
             runtimeBatteryCapture?.RecordParsed(nowTicks, isFd2);
             NoteSample(
                 nowTicks,
@@ -2997,6 +3036,8 @@ public sealed partial class Pro2BleInputSource :
             latest = stableState;
             latestAt = DateTimeOffset.UtcNow;
             NoteUserActivityNoLock(stableState, nowTicks);
+            if (!IsRunning && isFd2 && stableState.GyroValid && stableState.AccelValid)
+                subscription.TrySetResult(true);
             if (IsRunning)
             {
                 sequentialInput.Enqueue(stableState, nowTicks);
@@ -3191,6 +3232,7 @@ public sealed partial class Pro2BleInputSource :
         lock (gate)
         {
             activeBleDiagnosticCapture?.MarkInterrupted(detector);
+            startupRateCapture?.MarkInterrupted(detector);
             if (!IsRunning)
             {
                 return;
@@ -3288,22 +3330,21 @@ public sealed partial class Pro2BleInputSource :
 
     private async Task<bool> EnsureUsableBlePerformanceAsync(
         IProgress<string> progress,
-        CancellationToken cancellationToken, bool wakeCandidate)
+        CancellationToken cancellationToken)
     {
-        bool optimize = AutoOptimizeBleEnabled && !customConnectionParameterExperiment;
-        if ((optimize || wakeCandidate) &&
-            await TryFastConnectionAcceptanceAsync(progress, cancellationToken, wakeCandidate, optimize)) return true;
-        if (optimize)
+        // Only isolated measurement tools wait for full rate evaluation.
+        if (AutoOptimizeBleEnabled && !customConnectionParameterExperiment)
         {
+            if (await TryFastConnectionAcceptanceAsync(progress, cancellationToken)) return true;
             var optimization=await RunAdaptiveConnectionOptimizationAsync(progress, cancellationToken, initializing: true);
             Pro2RateEvidence evidence = GetRateEvidence();
             // Do not use the lifetime average spanning several slow/fast presets.
-            // A live low-rate connection remains open; 60Hz gameplay acceptance is separate.
+            // A diagnostic result does not control the interactive output gate.
             bool keep=transportConnected && ShouldKeepLiveInput(evidence.Fd2Hz, evidence.ParsedHz,
                 evidence.Fd2Count, evidence.ParsedCount);
             progress.Report("[FD2_ACCEPTANCE] optimizer_result="+optimization.Code+" keep_live_connection="+keep+
                 " measured_fd2_hz="+evidence.Fd2Hz.ToString("F2")+" measured_parsed_hz="+evidence.ParsedHz.ToString("F2")+
-                " gameplay_min_hz=60 high_rate_not_inferred_from_interval=true metrics_scope=see_field_names "+MetricsSummary);
+                " recommended_hz=60 high_rate_not_inferred_from_interval=true metrics_scope=see_field_names "+MetricsSummary);
             return keep;
         }
         int nativeObservationMs = WindowsBlePreferencePolicy.NativeObservationMilliseconds(
@@ -3480,10 +3521,10 @@ public sealed partial class Pro2BleInputSource :
                 }
                 progress.Report("[PRO2_BLE_LINK] RATE_LIMITED_KEEP_CONNECTED " + lastPerformanceFailure +
                     " physical_disconnect=false virtual_output_allowed=" + Pro2GameplayRatePolicy.CanPlay(
-                        true, transportConnected, failed.NotifyRateHz, failed.ParsedRateHz, failed.RawNotifications,
+                        true, transportConnected, failed.RawNotifications,
                         failed.ParsedNotifications, lastParsedNotifyTicks == 0 ? double.PositiveInfinity :
                         Stopwatch.GetElapsedTime(lastParsedNotifyTicks).TotalMilliseconds) +
-                    " gameplay_min_hz=60 cadence=fresh_source_only");
+                    " recommended_hz=60 cadence=fresh_source_only");
                 return true;
             }
             progress.Report("[PRO2_BLE_LINK] REJECTED " + lastPerformanceFailure);
@@ -3737,26 +3778,31 @@ public sealed partial class Pro2BleInputSource :
         return false;
     }
 
-    private async Task<bool> WaitForFd2MotionAsync(
-        TimeSpan timeout,
-        CancellationToken cancellationToken)
+    private bool CommitFirstLiveFrame(TaskCompletionSource<bool> firstFrame, bool interactive)
     {
-        DateTimeOffset deadline = DateTimeOffset.UtcNow + timeout;
-        while (DateTimeOffset.UtcNow < deadline)
+        lock (gate)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            lock (gate)
-            {
-                if (latestFd2MotionTicks != 0 &&
-                    latestFd2Motion.GyroValid &&
-                    latestFd2Motion.AccelValid)
-                {
-                    return true;
-                }
-            }
-            await Task.Delay(50, cancellationToken);
+            if (!ReferenceEquals(firstCommittedFd2, firstFrame) || !transportConnected || IsRunning ||
+                !firstFrame.Task.IsCompletedSuccessfully || !firstFrame.Task.Result ||
+                latestAt == default || lastParsedNotifyTicks == 0 || fd2InputParsedCount == 0) return false;
+            // Keep the newest real input, never replay an initialization backlog.
+            sequentialInput.ResetTo(latest, lastParsedNotifyTicks);
+            disconnectSignalCaptured = false;
+            pendingDisconnectSignal = null;
+            connectionSequence++;
+            if (interactive) BeginPassiveInputCheckNoLock();
+            IsRunning = true;
+            lastUserActivityTicks = Stopwatch.GetTimestamp();
         }
-        return false;
+        inputSignal.Notify();
+        return true;
+    }
+
+    private static async Task<bool> WaitForFd2MotionAsync(
+        Task<bool> firstFrame, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        try { return await firstFrame.WaitAsync(timeout, cancellationToken); }
+        catch (TimeoutException) { return false; }
     }
 
     private bool HasFreshInput(TimeSpan maximumAge)
@@ -4120,8 +4166,14 @@ public sealed partial class Pro2BleInputSource :
         IsRunning = false;
         transportConnected = false;
         rateAccepted = false;
-        wakeVerificationPending = false;
-        liveRateProbeTicks = 0;
+        lock (gate)
+        {
+            firstCommittedFd2?.TrySetResult(false);
+            firstCommittedFd2 = null;
+            startupRateCapture = null;
+            initialRateVerificationPending = false;
+            liveRateProbeTicks = 0;
+        }
         SetConnectionPhase(Pro2ConnectionPhase.Offline);
         inputSignal.Notify();
         // Release Windows' reconnect intent before waiting on any background worker.
@@ -4136,14 +4188,9 @@ public sealed partial class Pro2BleInputSource :
         {
             ackCharacteristic.ValueChanged -= OnAckValueChanged;
         }
-        if (fd2Characteristic != null)
-        {
-            fd2Characteristic.ValueChanged -= OnNotifyValueChanged;
-        }
-        if (legacyCharacteristic != null)
-        {
-            legacyCharacteristic.ValueChanged -= OnNotifyValueChanged;
-        }
+        if (fd2Characteristic != null && fd2Handler != null)
+            fd2Characteristic.ValueChanged -= fd2Handler;
+        fd2Handler = null;
 
         ackCharacteristic = null;
         fd2Characteristic = null;
@@ -4215,7 +4262,8 @@ public sealed partial class Pro2BleInputSource :
             fastConnectionPreference = null;
             fastConnectionOriginalPreference = null;
             fastConnectionPeerBaseline = null;
-            wakeVerificationPending = false;
+            initialRateVerificationPending = false;
+            startupRateCapture = null;
             fastMinimumIntervalAdmitted = false;
             fastMinimumIntervalLowWindows = 0;
             ResetAdaptiveDiagnosticEvidenceNoLock();

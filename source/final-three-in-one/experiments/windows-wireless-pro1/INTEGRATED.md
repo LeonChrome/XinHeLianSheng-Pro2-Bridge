@@ -1,4 +1,4 @@
-# PRO2 手柄助手 4.5.3 · 蓝牙转发
+# PRO2 手柄助手 4.5.4 · 蓝牙转发
 
 [English](INTEGRATED.en.md)
 
@@ -31,4 +31,4 @@ USB 输入需要一只兼容发射器。无线输入还需另一只由 Windows �
 
 本轮外发日志位于 `%LOCALAPPDATA%\PRO2WirelessReceiverControlBoard\wireless_relay_logs\时间戳\`。可在「外发设置、反馈与 NFC」打开。蓝牙驱动备份位于同一应用目录下的 `radio\时间戳\`。若 Windows 没有自动恢复该蓝牙设备，请使用对应目录的 `Restore-Bluetooth.cmd`。
 
-v4.5.3 EXE 已包含转发组件。运行包随附 BTstack、btkeyLib 及其他组件的许可，含 BTstack 的构建限个人非商业用途。
+v4.5.4 EXE 已包含转发组件。运行包随附 BTstack、btkeyLib 及其他组件的许可，含 BTstack 的构建限个人非商业用途。

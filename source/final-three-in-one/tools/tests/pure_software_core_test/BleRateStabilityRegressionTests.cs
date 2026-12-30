@@ -19,9 +19,9 @@ internal static class BleRateStabilityRegressionTests
             !initial.IsRecent && !initial.IsStableHighRate && !initial.ShouldWarnLowRate &&
             initial.SessionMinimumHz == null && initial.SessionMaximumHz == null,
             "stability initialization is unmeasured, not a zero-rate failure or invented 133Hz");
-        check(initial.HighRateThresholdHz == 128 && Pro2GameplayRatePolicy.MinimumGameplayHz == 60 &&
+        check(initial.HighRateThresholdHz == 128 && Pro2GameplayRatePolicy.RecommendedMinimumHz == 60 &&
             Pro2GameplayRatePolicy.HighRateAcceptanceHz == 128 && Pro2GameplayRatePolicy.NearTargetHz == 120,
-            "128Hz high-rate acceptance and health agree; gameplay 60Hz and warm retention 120Hz remain distinct");
+            "128Hz high-rate acceptance and health agree; recommended 60Hz and warm retention 120Hz remain distinct");
         check(!monitor.ObserveWindow(new(0, 999, 0, 0)) && Read(1).ValidWindowCount == 0,
             "short initialization/instantaneous sample is not a completed rate window");
 

@@ -1540,7 +1540,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             AppendLog("[PRO2_CONNECT_TIMING] phase=ble_attempt slot=1 elapsed_ms=" +
                 Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) +
                 " transport_connected=" + inputSource.IsTransportConnected + " source_running=" + inputSource.IsRunning +
-                " high_rate_ready=" + inputSource.IsHighRateReady + " validation_unchanged=true");
+                " high_rate_ready=" + inputSource.IsHighRateReady + " quality_check=passive");
         }
         InputStatus = inputSource.Status;
         if (inputSource.IsRunning)
@@ -1549,9 +1549,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             RememberConnectedAddress(pro2Slots[0]);
             MarkStartupAutomationConnected("primary");
             Status = inputSource.IsPerformanceDegraded
-                ? "真实 BLE 已连接，但输入速率未达标；保留物理连接，未通过验收时不创建虚拟输出。"
+                ? "已收到手柄输入，速率偏低，可在首页查看优化建议。"
                 : Running
-                    ? "真实 Pro2 BLE 已接入，当前虚拟模式将自动切换为 live 输入和 rumble 写回。"
+                    ? "已恢复手柄输入和震动。"
                     : "真实 Pro2 BLE 已连接，可以启动任一虚拟模式。";
         }
         else
@@ -1605,25 +1605,25 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         {
             AppendLog("[PURE_SOFTWARE_133] connect_order=physical_ble_before_virtual_device " +
                       "reason=isolate_win10_connection_interval_from_viiper_scheduler");
-            Status = "先连接并实测真实 Pro2 BLE；达到 60Hz 兼容门槛即可游玩，仍优先优化到 133Hz。";
+            Status = "正在连接手柄，收到输入后立即接入游戏。";
             await TryConnectPro2InputOnceAsync(cancellationToken);
             if (!inputSource.IsRunning || !inputSource.IsGameplayReady)
             {
                 Status = inputSource.IsRunning
-                    ? "蓝牙已连接，但真实 FD2 尚未达到 60Hz 兼容门槛；保持连接等待，不反复断开手柄。"
+                    ? "蓝牙已连接，正在等待手柄输入。"
                     : "真实 Pro2 尚未连接，暂不创建虚拟输出；自动重连会继续寻找。";
                 AppendLog("[PURE_SOFTWARE_133] preflight_result=rejected virtual_device_started=false");
                 StartAutoReconnect();
                 return;
             }
 
-            AppendLog("[PURE_SOFTWARE_133] preflight_result=" + (inputSource.IsHighRateReady ? "high_rate" : "compatible_rate") +
+            AppendLog("[PURE_SOFTWARE_133] preflight_result=" + (inputSource.IsHighRateReady ? "high_rate" : "fresh_input") +
                 " gameplay_allowed=true virtual_device_start=next cadence=fresh_source_only");
         }
 
         if (PureSoftware133Mode.IsEnabled && !inputSource.IsGameplayReady)
         {
-            Status = "手柄已连接，但真实 FD2 尚未达到 60Hz 兼容门槛；连接保持，虚拟输出未启动。";
+            Status = "已连接，收到新的手柄输入后自动继续。";
             StartAutoReconnect();
             return;
         }
@@ -1674,8 +1674,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
                 PureSoftware133Mode.IsEnabled, inputSource.IsRunning, inputSource.IsHighRateReady, inputSource.IsGameplayReady))
         {
             Status = inputSource.IsRunning
-                ? "BLE 已连接，但真实输入尚未达到 60Hz 兼容门槛；请查看首页低速诊断。"
-                : "请先点击连接 Pro2；真实输入验收通过后才创建所选虚拟手柄。";
+                ? "蓝牙已连接，正在等待新输入。"
+                : "请先连接 Pro2。";
             return;
         }
         if (Running && activeMode == profile.Mode)
@@ -1799,13 +1799,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
                 }
 
                 if(inputSource.IsReadingNfc&&inputSource.IsTransportConnected)
-                {inputSource.RecheckLiveRate();await WaitForReconnectCheckAsync(1,cancellationToken);continue;}
+                {RecheckSlotInputRate(inputSource);await WaitForReconnectCheckAsync(1,cancellationToken);continue;}
                 bool live = inputSource.IsRunning &&
                             inputSource.TryGetLatest(out _, out TimeSpan age) &&
                             age <= TimeSpan.FromMilliseconds(LostInputTimeoutMilliseconds);
                 if (live)
                 {
-                    inputSource.RecheckLiveRate();
+                    RecheckSlotInputRate(inputSource);
                     if (enterGamePending && inputSource.IsGameplayReady)
                         QueuePendingGameResume();
                     failedAttemptStreak = 0;
@@ -1819,8 +1819,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
                         InputStatus = inputSource.Status;
                         Status = inputSource.IsHighRateReady
                             ? "真实 Pro2 BLE 已连接，输入验收通过；正在准备所选游戏模式。"
-                            : inputSource.IsGameplayReady ? "真实输入已达到兼容速率，可以游玩；首页显示蓝牙优化建议。"
-                            : "BLE 已连接，输入尚未达到 60Hz 兼容门槛；保留连接等待，不反复断开。";
+                            : inputSource.IsGameplayReady ? "已收到手柄输入，正在后台确认速率。"
+                            : "连接保持，正在等待手柄输入。";
                         AppendLog("[PRO2_AUTO] live; reconnect guard active.");
                         RaiseConnectionStateChanged();
                     }
@@ -2079,13 +2079,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
                 }
 
                 if(slot.InputSource.IsReadingNfc&&slot.InputSource.IsTransportConnected)
-                {slot.InputSource.RecheckLiveRate();await WaitForReconnectCheckAsync(slot.Index,cancellationToken);continue;}
+                {RecheckSlotInputRate(slot.InputSource);await WaitForReconnectCheckAsync(slot.Index,cancellationToken);continue;}
                 bool live = slot.InputSource.IsRunning &&
                             slot.InputSource.TryGetLatest(out _, out TimeSpan age) &&
                             age <= TimeSpan.FromMilliseconds(LostInputTimeoutMilliseconds);
                 if (live)
                 {
-                    slot.InputSource.RecheckLiveRate();
+                    RecheckSlotInputRate(slot.InputSource);
                     RecordWakeRateOutcome(slot);
                     failedAttemptStreak = 0;
                     slot.RefreshFromSource();
@@ -2236,7 +2236,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         if (wake != null && wake.ObservedTicks > 0 && slot.InputSource.IsRunning)
             AppendLog("[PRO2_WAKE_TIMING] slot=" + slot.Index +
                 " advertisement_to_input_check_ms=" + Stopwatch.GetElapsedTime(wake.ObservedTicks).TotalMilliseconds.ToString("F0") +
-                " playable=" + slot.InputSource.IsGameplayReady + " passive_check=" + slot.InputSource.IsVerifyingWakeRate +
+                " playable=" + slot.InputSource.IsGameplayReady + " passive_check=" + slot.InputSource.IsVerifyingInputRate +
                 " virtual_running=" + slot.VirtualDeviceRunning + " game_latency_measured=false");
     }
 
@@ -3359,7 +3359,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             " restart_verified=" + completion.RestartSucceeded + " automatic_retest_allowed=" + (!restartPending));
         Status = restore ? "蓝牙参数已恢复；如热重启未成功，请正常重启 Windows。"
             : restartPending ? "Win10 " + preset.Title + " 参数已保存，但适配器重启未完成或结果未核实；请查看日志，正常重启 Windows 后实测。"
-            : "Win10 " + preset.Title + " 参数已保存；正在自动重连并测真实 FD2，达到 60Hz 可游玩。";
+            : "Win10 " + preset.Title + " 参数已保存，重连后收到手柄输入即可游玩。";
         if (!restore && !restartPending)
         {
             AppendLog("[BLE_TURBO_CONFIG] reconnect_and_measure=true preset=" + preset.Id + " write_success_is_not_rate_success=true");

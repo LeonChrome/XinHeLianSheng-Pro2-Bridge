@@ -26,25 +26,6 @@ public static class BleFastConnectionPolicy
     public const double MinimumParsedRatio = .99;
     public const double MaximumCompletedAgeSeconds = 4;
     public const double MaximumCaptureSeparationSeconds = .25;
-    public const int WakeWindowMilliseconds = 450;
-
-    // A wake window can release live input only. It must never validate a
-    // high-rate preset, replace the stability monitor or save a preference.
-    public static bool CanResumeGameplay(BleTrialMeasurement m, bool sameConnection, bool healthyPeers)
-    {
-        if (!sameConnection || !healthyPeers || !m.ConnectedAtEnd ||
-            m.DurationSeconds is not (>= WakeWindowMilliseconds / 1000d and <= MinimumWindowSeconds) ||
-            m.Fd2Count < 20 || m.ParsedCount != m.Fd2Count || m.Gaps.SampleCount != m.Fd2Count - 1 ||
-            m.Fd2Hz > 145 || m.LastInputAgeMs >= 60 ||
-            !Pro2GameplayRatePolicy.CanPlay(true, true, m.Fd2Hz, m.ParsedHz,
-                (uint)m.Fd2Count, (uint)m.ParsedCount, m.LastInputAgeMs)) return false;
-        // Reject bursts, stale input and counts inconsistent with the measured cadence.
-        return Math.Abs(m.Fd2Hz - m.Fd2Count / m.DurationSeconds) < .01 &&
-            Math.Abs(m.Fd2Hz - m.ParsedHz) < .01 &&
-            m.Gaps.P50Ms * m.Fd2Hz is >= 750 and <= 1250 &&
-            m.Gaps.P95Ms >= m.Gaps.P50Ms && m.Gaps.P95Ms <= 30 &&
-            m.Gaps.MaxMs >= m.Gaps.P95Ms && m.Gaps.MaxMs <= 60;
-    }
 
     public static bool IsHigh(BleAdaptiveMeasurement first, BleAdaptiveMeasurement second) =>
         Distinct(first, second) && Valid(first, HighRateHz, 40, 12, 40) &&

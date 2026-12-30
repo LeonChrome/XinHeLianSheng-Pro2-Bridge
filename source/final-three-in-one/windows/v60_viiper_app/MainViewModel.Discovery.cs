@@ -239,7 +239,7 @@ public sealed partial class MainViewModel
                     if (!slot.InputSource.IsRunning) await TryConnectPro2SlotOnceAsync(slot,token);
                     if (!slot.InputSource.IsRunning) throw new InvalidOperationException("未连上所选 Pro2。请再次开启配对广播后重试。");
                     StartBleSlotGuard(slot);
-                    if (!slot.InputSource.IsGameplayReady) throw new InvalidOperationException("已连接，正在等待输入达到游玩门槛。");
+                    if (!slot.InputSource.IsGameplayReady) throw new InvalidOperationException("已连接，正在等待手柄输入。");
                     await EnsureViiperReadyAsync(token);
                     if (!await StartSingleSlotSessionAsync(slot, RuntimeProfileForSlot(slot),token))
                         throw new InvalidOperationException(slot.Status);

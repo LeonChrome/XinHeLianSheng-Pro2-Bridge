@@ -10,7 +10,7 @@ public sealed record Pro2RateEvidence(Pro2ConnectionPhase Phase, bool Running, b
     double HandlerMaxUs = 0, uint ParseFailures = 0, string BatteryRefreshStatus = "unknown", string BatterySuspensionReason = "",
     BleRateStabilitySnapshot? Stability = null, bool CompatibilityTrialAttempted = false)
 {
-    public bool GameplayReady => Pro2GameplayRatePolicy.CanPlay(Running, Connected, Fd2Hz, ParsedHz,
+    public bool GameplayReady => Pro2GameplayRatePolicy.CanPlay(Running, Connected,
         Fd2Count, ParsedCount, LastInputAgeMs);
 }
 

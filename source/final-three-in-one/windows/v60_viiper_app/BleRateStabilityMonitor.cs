@@ -11,7 +11,7 @@ public enum BleNotifyCadenceHint { Unknown, Predominantly15Ms, MixedShortAndLong
 public sealed record BleRateStabilityOptions
 {
     // A measured 133Hz stream has window/scheduling tolerance. High-rate
-    // admission and health share 128Hz; gameplay remains a separate 60Hz gate.
+    // Only quality and health use the 128Hz threshold. Fresh input flows immediately.
     public double HighRateThresholdHz { get; init; } = Pro2GameplayRatePolicy.HighRateAcceptanceHz;
     public int GoodWindowsRequired { get; init; } = 3;
     public int LowWindowsRequired { get; init; } = 2;

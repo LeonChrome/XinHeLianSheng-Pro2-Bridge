@@ -107,8 +107,94 @@ public sealed partial class Pro2BleInputSource
         }
     }
 
-    private async Task<bool> TryFastConnectionAcceptanceAsync(IProgress<string> progress, CancellationToken token,
-        bool wakeCandidate, bool optimize)
+    // Interactive connections never wait on the diagnostic trial runner. The
+    // existing per-slot guard closes the first window, even when auto-tune is off.
+    private void BeginPassiveInputCheckNoLock()
+    {
+        rateAccepted = false;
+        initialRateVerificationPending = true;
+        checkInitialPreference = fastConnectionPreference != null;
+        linkRateClass = "input_live_measuring";
+        compatibilityOptimizationSummary = "输入已就绪，正在后台确认速率";
+        liveRateProbeTicks = Stopwatch.GetTimestamp();
+        liveRateProbeRaw = fd2InputNotifyCount;
+        liveRateProbeParsed = fd2InputParsedCount;
+        liveNotifyGaps.Reset();
+        if (fastConnectionDiagnostics is { } diagnostic)
+        {
+            RecordAdaptiveStage(diagnostic, compatibilityOptimizationSummary);
+            // Separate from exclusive user diagnostics. No additional subscription.
+            startupRateCapture = new(liveRateProbeTicks, DateTimeOffset.UtcNow);
+        }
+    }
+
+    private bool InitialPeersHealthy() => BlePeerRateGuard.Healthy(
+        fastConnectionPeerBaseline ?? Array.Empty<BlePeerRate>(),
+        PeerRatesProvider?.Invoke() ?? Array.Empty<BlePeerRate>());
+
+    private bool ReassertInitialPreferenceIfNeeded(BluetoothLEDevice owner, IProgress<string> progress)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) || !AutoOptimizeBleEnabled ||
+            !transportConnected || !ReferenceEquals(owner, device) || fastConnectionPreference == null ||
+            fastConnectionDiagnostics is not { } diagnostic || retainedConnectionPreference is not { } preferred)
+            return false;
+        ushort interval;
+        lock (gate) interval = connectionIntervalUnits;
+        if (interval == 0 || interval >= preferred.MinConnectionInterval && interval <= preferred.MaxConnectionInterval ||
+            !InitialPeersHealthy()) return false;
+        progress.Report("[BLE_FAST_CONNECT] post_init_interval_units=" + interval + " reassert_once=true");
+        return SubmitAdaptiveConnectionPreset(owner, fastConnectionPreference, preferred, diagnostic, progress,
+            refreshUnmatchedInterval: true);
+    }
+
+    // Reuse one passive observation as two disjoint timestamp ranges. Neither
+    // the first frame nor the negotiated interval is evidence for saving a hint.
+    private static BleFastConnectionWindow PassiveWindow(Win10BleDiagnosticSamples samples,
+        long from, long to, long sequence, ushort interval)
+    {
+        long[] ticks = samples.Fd2Ticks.Where(t => t >= from && t < to).ToArray();
+        long[] parsed = samples.ParsedTicks.Where(t => t >= from && t < to).ToArray();
+        var gaps = Win10BleDiagnostic.BuildGapStatistics(ticks);
+        var sample = new BleMeasuredTrialSample(Stopwatch.GetElapsedTime(from, to).TotalSeconds,
+            ticks.Length, parsed.Length, parsed.Length == 0 ? double.PositiveInfinity :
+                Stopwatch.GetElapsedTime(parsed[^1], to).TotalMilliseconds,
+            samples.ConnectedAtEnd && !samples.GapSamplesTruncated && samples.Interruption.Length == 0,
+            false, gaps.P95Ms, interval);
+        return new(new(sample, CompletedAgeSeconds: Stopwatch.GetElapsedTime(to, samples.CompletedTicks).TotalSeconds,
+            MaximumGapMs: gaps.MaxMs), from / (double)Stopwatch.Frequency, to / (double)Stopwatch.Frequency, sequence);
+    }
+
+    // Called under the same serialized BLE operation gate as the initial request.
+    // Never call other slots while holding the per-source frame lock.
+    private void FinishPassiveInputCheck(Win10BleDiagnosticSamples? samples)
+    {
+        if (samples == null || fastConnectionDiagnostics is not { } diagnostic || !IsRunning ||
+            !transportConnected || connectionProgress is not { } progress) return;
+        long middle = samples.StartedTicks + (samples.CompletedTicks - samples.StartedTicks) / 2;
+        var first = PassiveWindow(samples, samples.StartedTicks, middle, connectionSequence, connectionIntervalUnits);
+        var second = PassiveWindow(samples, middle, samples.CompletedTicks, connectionSequence, connectionIntervalUnits);
+        bool peersHealthy = InitialPeersHealthy();
+        bool high = peersHealthy && IsHighRateReady && BleFastConnectionPolicy.IsHigh(first, second);
+        if (!peersHealthy && device is { } owner && fastConnectionPreference != null)
+        {
+            RestoreFastConnectionPreference(owner, diagnostic, progress);
+            compatibilityOptimizationSummary = "其他手柄输入发生变化，已停止本次优化";
+            adaptiveOptimizationRunAttempted = true;
+        }
+        fastMinimumIntervalAdmitted = peersHealthy &&
+            BleFastConnectionPolicy.IsWarmHighCandidate(first, second, OwnsFixed7p5Preference);
+        string code = !peersHealthy ? "peer_rate_regression" : high ? "fast_real_input_verified" :
+            fastMinimumIntervalAdmitted ? "fast_minimum_interval_retained" : "passive_input_observed";
+        RecordAdaptiveStage(diagnostic, compatibilityOptimizationSummary);
+        CompleteAdaptiveDiagnosticEvidence(diagnostic, new(fastConnectionPreference, first.Measurement,
+            second.Measurement, high, code, Array.Empty<BleAdaptiveTrialRecord>()));
+        progress.Report("[BLE_INPUT] passive_result=" + code + " fd2_hz=" + liveFd2RateHz.ToString("F2") +
+            " parsed_hz=" + liveParsedRateHz.ToString("F2") + " peers_healthy=" + peersHealthy + " controls_blocked=false");
+        if (high && AutoOptimizeBleEnabled && IsGameplayReady)
+            SaveVerifiedFastHint(first, second, progress);
+    }
+
+    private async Task<bool> TryFastConnectionAcceptanceAsync(IProgress<string> progress, CancellationToken token)
     {
         BluetoothLEDevice? owner = device;
         long sequence = connectionSequence;
@@ -129,55 +215,8 @@ public sealed partial class Pro2BleInputSource
             // Firmware initialization may renegotiate after the early request.
             // Reassert once only on an observed mismatch, never periodically.
             token.ThrowIfCancellationRequested();
-            if (optimize && SameConnection() && PeersHealthy() && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && fastConnectionPreference != null &&
-                retainedConnectionPreference is { } preferred)
-            {
-                ushort interval;
-                lock (gate) interval = connectionIntervalUnits;
-                if (interval > 0 && (interval < preferred.MinConnectionInterval || interval > preferred.MaxConnectionInterval))
-                {
-                    progress.Report("[BLE_FAST_CONNECT] post_init_interval_units=" + interval + " reassert_once=true");
-                    if (SubmitAdaptiveConnectionPreset(owner, fastConnectionPreference, preferred, diagnostic, progress,
-                        refreshUnmatchedInterval: true)) await WaitForAdaptivePreferenceAsync(token);
-                }
-            }
-            if (wakeCandidate && SameConnection() && PeersHealthy())
-            {
-                var wake = await CaptureParameterTrialAsync("WAKE_GAMEPLAY", BleFastConnectionPolicy.WakeWindowMilliseconds, progress, token);
-                token.ThrowIfCancellationRequested();
-                RecordAdaptiveMeasurement(diagnostic, wake);
-                bool admit = BleFastConnectionPolicy.CanResumeGameplay(wake, SameConnection(), PeersHealthy());
-                progress.Report("[PRO2_WAKE_INPUT] quick_admission=" + admit + " fd2_hz=" + wake.Fd2Hz.ToString("F2") +
-                    " parsed_hz=" + wake.ParsedHz.ToString("F2") + " samples=" + wake.Fd2Count +
-                    " elapsed_ms=" + Stopwatch.GetElapsedTime(started).TotalMilliseconds.ToString("F0") +
-                    " next=" + (admit ? "passive_5s" : "standard_checks") + " high_verified=false synthetic_reports=0");
-                if (admit)
-                {
-                    // Let the regular slot guard verify a fresh, non-overlapping
-                    // five-second window. No detached task can outlive this slot.
-                    compatibilityOptimizationSummary = "输入已恢复，正在后台确认速率";
-                    fastMinimumIntervalAdmitted = OwnsFixed7p5Preference && wake.ConnectionIntervalUnits == 6 &&
-                        wake.ParsedHz >= BleFastConnectionPolicy.WarmHighCandidateMinimumHz;
-                    lock (gate)
-                    {
-                        diagnostic.Snapshot = diagnostic.Snapshot with
-                        {
-                            State = "completed", FinalCode = "wake_gameplay_only",
-                            Stage = compatibilityOptimizationSummary,
-                            SelectedPreset = fastConnectionPreference?.Id
-                        };
-                        PublishAdaptiveEvidenceNoLock(diagnostic);
-                    }
-                    AdoptAdaptiveMeasurement(wake, provisionalWake: true);
-                    return true;
-                }
-            }
-            if (!optimize)
-            {
-                compatibilityOptimizationSummary = "";
-                MarkAdaptiveDiagnosticInterrupted(diagnostic, "wake_standard_observation");
-                return false;
-            }
+            if (SameConnection() && ReassertInitialPreferenceIfNeeded(owner, progress))
+                await WaitForAdaptivePreferenceAsync(token);
             progress.Report("[BLE_FAST_CONNECT] phase=fd2_check windows=2 duration_each_ms=1500 requested_hz=133 synthetic_reports=0");
             async Task<(BleFastConnectionWindow Window, BleTrialMeasurement Measured)> Measure(string phase)
             {
@@ -233,19 +272,7 @@ public sealed partial class Pro2BleInputSource
             if (nearTarget && !high) win11ParameterRouteStatus = "Fixed7p5RetainedPassiveMonitor";
             CompleteAdaptiveDiagnosticEvidence(diagnostic, new(fastConnectionPreference,
                 firstWindow.Measurement, secondWindow.Measurement, true, code, Array.Empty<BleAdaptiveTrialRecord>()));
-            if (high && fastConnectionEnvironment != null && fastConnectionPreference != null)
-            {
-                // Initial metadata precedes firmware discovery. Save the exact
-                // firmware now; the next early request is still a hint only.
-                var environment = WithCurrentFastFirmware(fastConnectionEnvironment);
-                try
-                {
-                    BleFastConnectionHintStore.Save(new(environment, fastConnectionPreference.Preset, DateTimeOffset.UtcNow),
-                        firstWindow.Measurement, secondWindow.Measurement);
-                    progress.Report("[BLE_FAST_CONNECT] preference_saved=true scope=exact_environment short_proof_only=true");
-                }
-                catch (Exception ex) { progress.Report("[BLE_FAST_CONNECT] hint_save=" + ex.GetType().Name + " connection_retained=true"); }
-            }
+            if (high) SaveVerifiedFastHint(firstWindow, secondWindow, progress);
             await SaveAdaptiveDiagnosticEvidenceAsync(diagnostic, fastConnectionEnvironment, progress);
             return true;
         }
@@ -254,6 +281,19 @@ public sealed partial class Pro2BleInputSource
             if (SameConnection()) RestoreFastConnectionPreference(owner, diagnostic, progress);
             MarkAdaptiveDiagnosticInterrupted(diagnostic, "cancelled"); throw;
         }
+    }
+
+    private void SaveVerifiedFastHint(BleFastConnectionWindow first, BleFastConnectionWindow second, IProgress<string> progress)
+    {
+        if (fastConnectionEnvironment == null || fastConnectionPreference == null) return;
+        var environment = WithCurrentFastFirmware(fastConnectionEnvironment);
+        try
+        {
+            BleFastConnectionHintStore.Save(new(environment, fastConnectionPreference.Preset, DateTimeOffset.UtcNow),
+                first.Measurement, second.Measurement);
+            progress.Report("[BLE_FAST_CONNECT] preference_saved=true scope=exact_environment short_proof_only=true");
+        }
+        catch (Exception ex) { progress.Report("[BLE_FAST_CONNECT] hint_save=" + ex.GetType().Name + " connection_retained=true"); }
     }
 
     private void RestoreFastConnectionPreference(BluetoothLEDevice owner, AdaptiveDiagnosticCapture diagnostic, IProgress<string> progress)

@@ -27,7 +27,7 @@ public sealed partial class Pro2ControllerSlot : INotifyPropertyChanged
         status = enabled
             ? "已启用，等待进入游戏。"
             : "未启用。";
-        InputSource = new Pro2BleInputSource();
+        InputSource = new Pro2BleInputSource { StartOnFirstInput = true };
         ActiveInput = new SlotInputRouter(InputSource);
     }
 
@@ -127,6 +127,7 @@ public sealed partial class Pro2ControllerSlot : INotifyPropertyChanged
 
             virtualDeviceRunning = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(DisplayStatus));
             OnPropertyChanged(nameof(Headline));
             OnPropertyChanged(nameof(ModeSummary));
         }
@@ -192,7 +193,7 @@ public sealed partial class Pro2ControllerSlot : INotifyPropertyChanged
         Name +
         (Enabled ? " · ON" : " · OFF") +
         (VirtualDeviceRunning ? " · USB" : "") +
-        (PhysicalInput != null ? " · " + PhysicalInput.Device.Kind : InputSource.IsRunning ? " · BLE " + InputSource.LinkRateClass : "") +
+        (PhysicalInput != null ? " · " + PhysicalInput.Device.Kind : InputSource.IsTransportConnected ? " · BLE" : "") +
         (AutoReconnectEnabled ? " · AUTO" : "") +
         (string.IsNullOrWhiteSpace(ConnectedAddress) ? "" : " · " + ConnectedAddress);
 
@@ -203,11 +204,13 @@ public sealed partial class Pro2ControllerSlot : INotifyPropertyChanged
             if (PhysicalInput is { } physical) { var s = physical.Snapshot(); return s.Running ? $"真实 HID {s.Hz:F1} Hz · P95 {s.GapP95:F2}ms" : physical.Status; }
             var r = InputSource.GetRateEvidence();
             if (IsSleeping) return "已休眠 · 按任意键唤醒";
-            if (!r.Connected || !r.Running) return "未连接";
-            if (!r.RecentWindow || r.LastInputAgeMs >= 500) return "输入中断或正在测量";
+            if (!r.Connected) return "未连接";
+            if (!r.GameplayReady) return r.ParsedCount == 0 ? "等待手柄输入" : "输入停顿，等待恢复";
+            if (InputSource.IsVerifyingInputRate) return "已收到手柄输入 · 后台测速中";
+            if (!r.RecentWindow) return "手柄输入可用 · 等待新的测速结果";
             return $"FD2 {r.Fd2Hz:F1} Hz / 解析 {r.ParsedHz:F1} Hz · " +
                 (r.IntervalUnits > 0 ? $"间隔 {r.IntervalUnits * 1.25:F2}ms · " : "") +
-                (r.HighRate ? "高速" : r.GameplayReady ? "可游玩，建议优化" : "低速，待优化");
+                (r.HighRate ? "高速" : "建议优化蓝牙");
         }
     }
     public string OptimizationSummary => PhysicalInput != null ? "使用实体 HID 原生报告频率" : InputSource.CompatibilityOptimizationSummary;
@@ -226,12 +229,15 @@ public sealed partial class Pro2ControllerSlot : INotifyPropertyChanged
                 if (physical.IsRunning && !VirtualDeviceRunning) return "实体输入已连接，游戏输出未启动";
                 return physical.Status;
             }
+            if (InputSource.IsTransportConnected && !InputSource.IsGameplayReady) return "蓝牙已连接，等待手柄输入";
             if (!InputSource.IsRunning)
                 return Status.StartsWith("真实 Pro2 BLE", StringComparison.Ordinal)
                     ? AutoReconnectEnabled ? "未连接 · 等待重连" : "未连接" : Status;
+            if (!InputSource.IsTransportConnected) return AutoReconnectEnabled ? "未连接 · 等待重连" : "未连接";
+            if (!VirtualDeviceRunning || Session?.OutputHealth.State != VirtualOutputState.Ready)
+                return "已收到手柄输入，游戏输出未就绪";
+            if (InputSource.IsVerifyingInputRate) return "游戏就绪 · 后台测速中";
             if (InputSource.IsCompatibilityOptimizationRunning) return OptimizationSummary;
-            if (!InputSource.IsGameplayReady) return "蓝牙已连接，等待输入达标";
-            if (!VirtualDeviceRunning) return "蓝牙已连接，游戏输出未启动";
             return AutoReconnectEnabled ? "已连接 · 自动重连已启用" : "已连接";
         }
     }

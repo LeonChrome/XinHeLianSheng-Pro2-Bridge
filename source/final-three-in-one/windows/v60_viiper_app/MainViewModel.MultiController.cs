@@ -155,7 +155,7 @@ public sealed partial class MainViewModel
 
     private IReadOnlyList<BlePeerRate> CapturePeerRates(int except) => pro2Slots.Where(s => s.Index != except)
         .Select(s => { if(s.PhysicalInput is {} physical) {var h=physical.Snapshot();return new BlePeerRate(s.Index,h.Identity,h.Running,h.Running&&h.AgeMs<500,h.Hz);} var r = s.InputSource.GetRateEvidence(); return new BlePeerRate(s.Index,
-            s.InputSource.ConnectedAddress, r.Connected, r.RecentWindow && r.LastInputAgeMs < 500, Math.Min(r.Fd2Hz, r.ParsedHz)); }).ToArray();
+            s.InputSource.ConnectedAddress, r.Connected, r.GameplayReady && (r.RecentWindow || r.ParsedCount >= 20), Math.Min(r.Fd2Hz, r.ParsedHz)); }).ToArray();
 
     private async Task OptimizeSlotCompatibilityAsync(Pro2ControllerSlot slot, CancellationToken token, bool automatic = false)
     {

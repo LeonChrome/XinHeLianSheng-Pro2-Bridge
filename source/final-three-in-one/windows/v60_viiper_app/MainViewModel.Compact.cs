@@ -61,7 +61,8 @@ public sealed partial class MainViewModel
             if (PrimaryPhysical is { } physical) return physical.IsRunning ? "原生 HID 输入 · 不补帧" : physical.Status;
             Pro2RateEvidence rate = inputSource.GetRateEvidence();
             if (!rate.Connected || !rate.Running) return "连接后持续测量真实输入";
-            if (rate.LastInputAgeMs is not (>= 0 and < 500)) return "输入停顿 · 查看连接状态";
+            if (!rate.GameplayReady) return rate.ParsedCount == 0 ? "等待手柄输入" : "输入停顿 · 查看连接状态";
+            if (inputSource.IsVerifyingInputRate) return "后台测速中 · 首次测量约 5 秒";
             BleRateStabilitySnapshot? health = rate.Stability;
             if (health == null || !health.HasValidWindow) return "正在建立约 5 秒监测窗口";
             if (!health.IsRecent) return "测量已过期，等待新输入窗口";
@@ -124,6 +125,8 @@ public sealed partial class MainViewModel
     public string CompatibilityGuidance => BleCompatibilityInspector.Current.Plan.Guidance;
     public bool CanConfigureWin10Stack => BleCompatibilityInspector.Current.Plan.CanConfigureWin10Stack;
     private ViiperBridgeSession? PrimaryOutputSession => session ?? pro2Slots[0].Session;
+    private bool PrimaryOutputStarted => session != null ? Running : pro2Slots[0].VirtualDeviceRunning;
+    private bool PrimaryOutputReady => PrimaryOutputStarted && PrimaryOutputSession?.OutputHealth.State == VirtualOutputState.Ready;
     public bool HasVirtualOutputWarning => PrimaryOutputSession?.OutputHealth is { State: not VirtualOutputState.Ready and not VirtualOutputState.Stopped };
     public string VirtualOutputSummary => PrimaryOutputSession?.OutputHealth.Summary ?? "";
     public string VirtualOutputDetail => ShowVirtualOutputRepair ? FirstLine(PrimaryOutputSession?.OutputHealth.Detail??"") : PrimaryOutputSession?.OutputHealth.Detail ?? "";
@@ -153,24 +156,46 @@ public sealed partial class MainViewModel
             ? new("已休眠", "手柄已休眠，按任意键唤醒", "闲置达到设定时间后已让手柄关灯省电；按手柄任意键会自动重连，虚拟手柄保持在线。")
             : inputSource.IsTransportConnected && HasVirtualOutputWarning
             ? new(VirtualOutputStateText, VirtualOutputSummary, "实体蓝牙保持连接。" + VirtualOutputDetail)
-            : inputSource.IsVerifyingWakeRate && inputSource.IsGameplayReady
-            ? new("已唤醒", pro2Slots[0].VirtualDeviceRunning ? "已恢复手柄输入" : "正在接入虚拟手柄",
-                "正在后台确认蓝牙速率。")
             : Pro2ConnectionPresentation.Create(inputSource.ConnectionPhase,
-            inputSource.IsTransportConnected, Running && (pro2Slots[0].VirtualDeviceRunning || !pro2Slots.Skip(1).Any(s => s.VirtualDeviceRunning)), Busy, AutoReconnectEnabled || pro2Slots[0].AutoReconnectEnabled, inputSource.IsGameplayReady);
+                inputSource.IsTransportConnected, PrimaryOutputReady, Busy, AutoReconnectEnabled || pro2Slots[0].AutoReconnectEnabled,
+                inputSource.IsGameplayReady, inputSource.IsVerifyingInputRate);
     public string CompactConnectionTitle => ConnectionPresentation.Title;
     public string CompactConnectionHint => ConnectionPresentation.Hint;
     private bool ResumePausedPrimary => PrimaryPhysical == null && pro2Slots[0].VirtualDeviceRunning && !inputSource.IsRunning && !pro2Slots[0].AutoReconnectEnabled && !AutoReconnectEnabled && !IsPrimarySleeping && !HasVirtualOutputWarning;
-    public string CompactConnectText => ResumePausedPrimary ? "重新连接手柄" : pro2Slots[0].InputChoicePending ? "连接所选手柄" : ShowVirtualOutputRepair ? "虚拟输出待修复" : PrimaryPhysical is { } physical ? !physical.IsRunning ? "重新连接手柄" : pro2Slots[0].VirtualDeviceRunning ? "游戏输出已启动" : "进入游戏" : inputSource.ConnectionPhase == Pro2ConnectionPhase.Scanning ? "正在搜索…" :
-        inputSource.ConnectionPhase == Pro2ConnectionPhase.Connecting ? "正在连接…" :
-        inputSource.ConnectionPhase == Pro2ConnectionPhase.Initializing ? "正在初始化…" :
-        inputSource.IsTransportConnected && inputSource.ConnectionPhase == Pro2ConnectionPhase.Measuring ? "正在测速…" :
-        inputSource.IsRunning && !inputSource.IsGameplayReady && !Running ? "等待输入恢复" :
-        pro2Slots[0].VirtualDeviceRunning ? "游戏输出已启动" : inputSource.IsRunning ? "进入游戏" : "连接 Pro2";
-    public bool CompactCanConnect => ResumePausedPrimary ? CanOperate : pro2Slots[0].InputChoicePending ? CanOperate : PrimaryPhysical != null ? CanOperate && (!PrimaryPhysical.IsRunning || !pro2Slots[0].VirtualDeviceRunning) : CanOperate && !pro2Slots[0].VirtualDeviceRunning &&
-        inputSource.ConnectionPhase is not (Pro2ConnectionPhase.Scanning or Pro2ConnectionPhase.Connecting or
-            Pro2ConnectionPhase.Initializing or Pro2ConnectionPhase.Measuring) &&
-        (!inputSource.IsRunning || inputSource.IsGameplayReady);
+    public string CompactConnectText
+    {
+        get
+        {
+            if (ResumePausedPrimary) return "重新连接手柄";
+            if (pro2Slots[0].InputChoicePending) return "连接所选手柄";
+            if (ShowVirtualOutputRepair) return "虚拟输出待修复";
+            if (PrimaryPhysical is { IsRunning: false }) return "重新连接手柄";
+            if (HasVirtualOutputWarning) return VirtualOutputStateText;
+            if (PrimaryPhysical != null || inputSource.IsGameplayReady)
+                return PrimaryOutputReady ? "游戏输出已启动" : PrimaryOutputStarted ? "虚拟输出待就绪" : "进入游戏";
+            return inputSource.ConnectionPhase switch
+            {
+                Pro2ConnectionPhase.Scanning => "正在搜索…",
+                Pro2ConnectionPhase.Connecting => "正在连接…",
+                Pro2ConnectionPhase.Initializing => "正在初始化…",
+                _ => inputSource.IsTransportConnected ? "等待手柄输入" : "连接 Pro2"
+            };
+        }
+    }
+    public bool CompactCanConnect
+    {
+        get
+        {
+            if (!CanOperate) return false;
+            if (ResumePausedPrimary || pro2Slots[0].InputChoicePending) return true;
+            if (PrimaryPhysical is { IsRunning: false }) return true;
+            if (PrimaryOutputStarted || HasVirtualOutputWarning) return false;
+            if (PrimaryPhysical != null) return true;
+            if (inputSource.IsTransportConnected || inputSource.IsRunning) return inputSource.IsGameplayReady;
+            return inputSource.ConnectionPhase is not (Pro2ConnectionPhase.Scanning or Pro2ConnectionPhase.Connecting or
+                Pro2ConnectionPhase.Initializing or Pro2ConnectionPhase.Measuring);
+        }
+    }
     public string CompactStateText => ConnectionPresentation.Badge;
     public string CompactSystemText => SystemBluetoothDiagnostics.Footer;
     public bool ShowDiagnostics
@@ -183,8 +208,7 @@ public sealed partial class MainViewModel
     {
         compactSampleTicks = 0;
         Pro2RateEvidence rate = inputSource.GetRateEvidence();
-        bool fresh = rate.Connected && rate.Running && rate.RecentWindow &&
-            rate.LastInputAgeMs is >= 0 and < 500;
+        bool fresh = rate.GameplayReady && rate.RecentWindow && !inputSource.IsVerifyingInputRate;
         compactInputRate = fresh ? rate.Fd2Hz.ToString("0.0") : "—";
         compactRawRate = fresh ? rate.Fd2Hz.ToString("0.0") + " Hz" : "—";
         compactParsedRate = fresh ? rate.ParsedHz.ToString("0.0") + " Hz" : "—";
@@ -201,7 +225,8 @@ public sealed partial class MainViewModel
             double seconds = Stopwatch.GetElapsedTime(compactSampleTicks, now).TotalSeconds;
             bool monotonic = counters.Raw >= compactRaw && counters.Fd2 >= compactFd2 &&
                              counters.Parsed >= compactParsed;
-            bool live = inputSource.IsTransportConnected && counters.LastTicks > 0 && monotonic &&
+            bool live = inputSource.IsRunning && inputSource.IsTransportConnected && counters.Fd2 > 1 &&
+                counters.LastTicks > 0 && monotonic &&
                 Stopwatch.GetElapsedTime(counters.LastTicks, now).TotalMilliseconds is >= 0 and < 500 &&
                 double.IsFinite(seconds) && seconds > 0;
             compactInputRate = live ? ((counters.Fd2 - compactFd2) / seconds).ToString("0.0") : "—";
@@ -274,7 +299,7 @@ public sealed partial class MainViewModel
             {
                 if (!enterGamePending || shuttingDown) return;
                 AppendLog("[PRO2_AUTO_RESUME] real input gameplay-ready; scheduling pending game mode without requiring 133Hz.");
-                await RunExclusiveAsync("输入验收通过后继续进入游戏", EnterGameAsync);
+                await RunExclusiveAsync("已收到手柄输入，继续进入游戏", EnterGameAsync);
             }
             finally { Interlocked.Exchange(ref resumeGameQueued, 0); }
         }

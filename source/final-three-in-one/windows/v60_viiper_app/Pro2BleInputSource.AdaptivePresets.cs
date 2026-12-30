@@ -25,7 +25,7 @@ public sealed partial class Pro2BleInputSource
     {
         get
         {
-            if(IsReadingNfc || wakeVerificationPending) return false;
+            if(IsReadingNfc || initialRateVerificationPending) return false;
             Pro2RateEvidence rate = GetRateEvidence();
             return rate.RecentWindow && rate.LastInputAgeMs is >= 0 and < 500 &&
                 rate.ParsedHz >= rate.Fd2Hz * .95 && BleAdaptivePresetPolicy.CanOptimizeInApp(
@@ -150,7 +150,7 @@ public sealed partial class Pro2BleInputSource
                 : System.Linq.Enumerable.All(result.Trials, trial => !trial.RequestAccepted)
                     ? "预设请求未被接受 · 当前 " + rate + "；查看系统与蓝牙信息中的返回状态"
                 : playable ? "已完成预设测试 · 当前 " + rate + "，可以游玩；未达到 133Hz，建议查看诊断"
-                : "已完成当前可用路线测试 · 实测 " + rate + "，未达到 60Hz 游玩门槛；查看下方诊断";
+                : "已完成测试 · 实测 " + rate + "，输入偏低，按实际速率转发";
             if (!capabilities.Win11 && !high)
                 summary += capabilities.Win10AuditedStack
                     ? "；可在首页授权 Win10 参数测试，配置后仍需实测"
@@ -190,7 +190,7 @@ public sealed partial class Pro2BleInputSource
         {
             completionCode = "bounded_timeout";
             MarkAdaptiveDiagnosticInterrupted(diagnosticCapture, "bounded_timeout");
-            compatibilityOptimizationSummary = "预设测试达到时间上限，已结束；按当前真实输入决定是否可游玩。";
+            compatibilityOptimizationSummary = "预设测试超时，继续按实际速率转发。";
             progress.Report("[BLE_AUTO_PRESET] bounded_timeout_s=150 unlimited_retry=false");
             return new(false, "bounded_timeout", compatibilityOptimizationSummary);
         }
@@ -349,7 +349,7 @@ public sealed partial class Pro2BleInputSource
         progress.Report("[BLE_AUTO_PRESET] experimental_request_released=" + releaseSucceeded + " actual_interval_rollback_not_guaranteed=true");
     }
 
-    private void AdoptAdaptiveMeasurement(BleTrialMeasurement measured, bool provisionalWake = false)
+    private void AdoptAdaptiveMeasurement(BleTrialMeasurement measured)
     {
         lock (gate)
         {
@@ -360,10 +360,9 @@ public sealed partial class Pro2BleInputSource
             liveNotifyGaps.Reset(); // Measurement boundary, not gameplay queue/counter reset.
             lastLiveGapSummary = measured.ExactGapSummary ?? default;
             double highThreshold = fastMinimumIntervalAdmitted ? BleFastConnectionPolicy.HighRateHz : Pro2GameplayRatePolicy.HighRateAcceptanceHz;
-            wakeVerificationPending = provisionalWake;
-            rateAccepted = !provisionalWake && measured.Fd2Hz >= highThreshold &&
+            rateAccepted = measured.Fd2Hz >= highThreshold &&
                 measured.ParsedHz >= highThreshold && measured.ConnectedAtEnd && measured.LastInputAgeMs < 500;
-            linkRateClass = provisionalWake ? "wake_verifying" : rateAccepted ? "133hz" : "rate_limited";
+            linkRateClass = rateAccepted ? "133hz" : "rate_limited";
         }
         if (IsRunning) SetConnectionPhase(rateAccepted ? Pro2ConnectionPhase.Ready : Pro2ConnectionPhase.RateLimited);
         else ConnectionStateChanged?.Invoke();

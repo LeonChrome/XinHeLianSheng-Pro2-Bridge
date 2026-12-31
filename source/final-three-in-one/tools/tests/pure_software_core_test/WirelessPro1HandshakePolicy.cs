@@ -4,7 +4,7 @@ namespace Y700Switch2V60Viiper;
 
 // Caller serializes this policy with WirelessPro1Protocol. Time is supplied by
 // the caller; this class does not read a clock, query a device or perform IO.
-public sealed class WirelessPro1HandshakePolicy
+internal sealed class WirelessPro1HandshakePolicy
 {
     private const GamepadButtons ExitButtons=GamepadButtons.East|GamepadButtons.South|GamepadButtons.Home;
     private readonly double requestedHz;

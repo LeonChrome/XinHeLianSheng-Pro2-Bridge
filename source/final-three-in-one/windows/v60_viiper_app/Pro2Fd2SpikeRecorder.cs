@@ -14,8 +14,8 @@ public sealed class Pro2Fd2SpikeRecorder : IAsyncDisposable
     private readonly Pro2InputStabilityOptions options;
     private readonly Pro2Fd2FrameSnapshot?[] frames;
     private readonly Queue<DateTimeOffset> dumpWindow = new();
-    private readonly Channel<SpikeDumpRequest> dumpQueue;
-    private readonly Task writerTask;
+    private readonly Channel<SpikeDumpRequest>? dumpQueue;
+    private readonly Task? writerTask;
     private long droppedDumpCount;
     private long writtenDumpCount;
 
@@ -24,6 +24,7 @@ public sealed class Pro2Fd2SpikeRecorder : IAsyncDisposable
         this.options = Pro2InputStabilityOptions.Normalize(options);
         CaptureEnabled = this.options.RawIntegrityModeEnabled ||
                          IsEnvironmentFlagEnabled("PRO2_FD2_SPIKE_CAPTURE");
+        if (!CaptureEnabled) { frames = []; return; }
         frames = new Pro2Fd2FrameSnapshot[this.options.AxisSpikeRingBufferCapacity];
         dumpQueue = Channel.CreateBounded<SpikeDumpRequest>(
             new BoundedChannelOptions(16)
@@ -109,7 +110,7 @@ public sealed class Pro2Fd2SpikeRecorder : IAsyncDisposable
             path,
             Math.Max(0, options.AxisSpikeRingBufferFramesBefore),
             Math.Max(0, options.AxisSpikeRingBufferFramesAfter));
-        if (!dumpQueue.Writer.TryWrite(request))
+        if (dumpQueue == null || !dumpQueue.Writer.TryWrite(request))
         {
             droppedDumpCount++;
             path = "";
@@ -121,7 +122,7 @@ public sealed class Pro2Fd2SpikeRecorder : IAsyncDisposable
 
     private async Task WriteLoopAsync()
     {
-        await foreach (SpikeDumpRequest request in dumpQueue.Reader.ReadAllAsync())
+        await foreach (SpikeDumpRequest request in dumpQueue!.Reader.ReadAllAsync())
         {
             try
             {
@@ -197,6 +198,7 @@ public sealed class Pro2Fd2SpikeRecorder : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (dumpQueue == null || writerTask == null) return;
         dumpQueue.Writer.TryComplete();
         await writerTask.ConfigureAwait(false);
     }

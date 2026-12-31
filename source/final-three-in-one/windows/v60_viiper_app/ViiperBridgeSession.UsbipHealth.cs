@@ -34,7 +34,11 @@ public sealed partial class ViiperBridgeSession
                 await attachmentRepairGate.WaitAsync(token).ConfigureAwait(false);gateHeld=true;
                 var target = device;
                 if (target == null) return;
-                var observed = await ControllerEnumerationDiagnostics.ProbeAttachmentAsync(target, client.Port, token).ConfigureAwait(false);
+                var observed = await ControllerEnumerationDiagnostics.ProbeAttachmentAsync(
+                    target, client.Port, token, sharedPoll: OutputHealth.State == VirtualOutputState.Ready).ConfigureAwait(false);
+                // Do not act on a negative result that could predate a recent attach.
+                if (observed.State != UsbipAttachmentState.Ready && OutputHealth.State == VirtualOutputState.Ready)
+                    observed = await ControllerEnumerationDiagnostics.ProbeAttachmentAsync(target, client.Port, token).ConfigureAwait(false);
                 bool repair = policy.Observe(observed.State, watch.Elapsed);
                 if (token.IsCancellationRequested) return;
                 var state = observed.State switch {
@@ -68,6 +72,7 @@ public sealed partial class ViiperBridgeSession
                     }
                     SetOutputHealth(new(VirtualOutputState.Recovering, "正在重新挂载虚拟手柄", $"第 {policy.Attempts}/{UsbipRecoveryPolicy.MaximumAttempts} 次 · 只处理当前手柄，保留 BLE 连接", policy.Attempts));
                     var result = await ControllerEnumerationDiagnostics.EnsureSingleUsbipAttachmentAsync(target, client.Host, client.Port, token, reattachExisting: true).ConfigureAwait(false);
+                    ControllerEnumerationDiagnostics.InvalidateHealthReads();
                     foreach (var line in result.Lines) progress.Report(line);
                     UsbipDetachCount += (ulong)result.DetachedPortCount;
                     usbipAttachCount += (ulong)result.AttachCount;

@@ -19,13 +19,32 @@ public sealed record UsbipAttachmentRepairResult(
 
 public static class ControllerEnumerationDiagnostics
 {
-    public static async Task<UsbipAttachmentObservation> ProbeAttachmentAsync(ViiperDevice device, int apiPort, CancellationToken token)
+    private static readonly SharedHealthRead<ProcessResult?> MonitorPorts =
+        new(() => ReadPortsAsync(CancellationToken.None));
+    private static readonly SharedHealthRead<string[]> MonitorIds =
+        new(() => Task.FromResult(WindowsVirtualDeviceProbe.PresentIds()));
+
+    private static async Task<ProcessResult?> ReadPortsAsync(CancellationToken token)
     {
         UsbipRuntime? runtime = UsbipRuntimeLocator.Find();
-        if (runtime == null) return new(UsbipAttachmentState.Unknown, [], "找不到 usbip.exe；请在设置中选择已安装的位置");
-        var result = await RunProcessAsync(runtime.ExePath, ["port"], runtime.DirectoryPath, TimeSpan.FromSeconds(4), token);
+        return runtime == null ? null : await RunProcessAsync(runtime.ExePath, ["port"],
+            runtime.DirectoryPath, TimeSpan.FromSeconds(4), token).ConfigureAwait(false);
+    }
+
+    internal static void InvalidateHealthReads()
+    {
+        MonitorPorts.Invalidate();
+        MonitorIds.Invalidate();
+    }
+
+    public static async Task<UsbipAttachmentObservation> ProbeAttachmentAsync(
+        ViiperDevice device, int apiPort, CancellationToken token, bool sharedPoll = false)
+    {
+        var result = await (sharedPoll ? MonitorPorts.GetAsync(token) : ReadPortsAsync(token)).ConfigureAwait(false);
+        if (result == null) return new(UsbipAttachmentState.Unknown, [], "找不到 usbip.exe；请在设置中选择已安装的位置");
         var ports = result.ExitCode == 0 ? FindUsbipPortsForRemoteDevice(result.CombinedOutput, DeriveUsbPort(apiPort), device.BusId, device.DevId) : [];
-        var pnp = result.ExitCode == 0 && ports.Count > 0 ? await Task.Run(() => WindowsVirtualDeviceProbe.Capture(device.Vid, device.Pid), token)
+        var ids = sharedPoll && ports.Count > 0 ? await MonitorIds.GetAsync(token).ConfigureAwait(false) : null;
+        var pnp = result.ExitCode == 0 && ports.Count > 0 ? await Task.Run(() => WindowsVirtualDeviceProbe.Capture(device.Vid, device.Pid, ids), token)
             : new VirtualPnpSnapshot(false, [], result.CombinedOutput);
         var observed = UsbipAttachmentHealth.Evaluate(result.ExitCode == 0, ports, pnp);
         return result.ExitCode == 0 ? observed : observed with { Detail = "USBIP 查询失败 exit=" + result.ExitCode + " · " + OneLine(result.CombinedOutput) };

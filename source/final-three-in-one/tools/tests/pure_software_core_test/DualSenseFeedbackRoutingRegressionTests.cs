@@ -78,8 +78,10 @@ internal static class DualSenseFeedbackRoutingRegressionTests
         string? expectedBackendHash = Environment.GetEnvironmentVariable("PRO2_EXPECTED_VIIPER_SHA256");
         if (!string.IsNullOrWhiteSpace(expectedBackendHash))
         {
-            using var embedded = typeof(MainWindow).Assembly.GetManifestResourceStream("Embedded.viiper.haptic.exe");
-            check(embedded != null && string.Equals(Convert.ToHexString(SHA256.HashData(embedded!)),
+            var entry = typeof(MainWindow).Assembly.GetManifestResourceStream("Embedded.viiper.haptic.zip");
+            using var zip = new System.IO.Compression.ZipArchive(entry!);
+            using var embedded = zip.Entries.Single().Open();
+            check(string.Equals(Convert.ToHexString(SHA256.HashData(embedded)),
                 expectedBackendHash, StringComparison.OrdinalIgnoreCase),
                 "release embeds exactly the newly fixed backend, not a stale VIIPER binary");
         }

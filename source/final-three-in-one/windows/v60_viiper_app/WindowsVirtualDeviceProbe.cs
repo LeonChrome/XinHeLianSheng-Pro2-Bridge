@@ -12,17 +12,24 @@ public static class WindowsVirtualDeviceProbe
 {
     private const uint Present = 0x100, Started = 8, HasProblem = 0x400;
     private static readonly Regex PortPattern = new(@"Port_#0*(\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    public static VirtualPnpSnapshot Capture(string vid, string pid)
+    internal static string[] PresentIds()
+    {
+        if (!OperatingSystem.IsWindows() ||
+            CM_Get_Device_ID_List_SizeW(out uint length, null, Present) != 0 || length is < 1 or > 1048576)
+            return [];
+        var list = new char[length];
+        return CM_Get_Device_ID_ListW(null, list, length, Present) == 0
+            ? new string(list).Split('\0', StringSplitOptions.RemoveEmptyEntries) : [];
+    }
+
+    public static VirtualPnpSnapshot Capture(string vid, string pid, string[]? presentIds = null)
     {
         try {
-            if (!OperatingSystem.IsWindows()) return new(false, [], "Windows required");
-            if (CM_Get_Device_ID_List_SizeW(out uint length, null, Present) != 0 || length is < 1 or > 1048576)
-                return new(false, [], "PnP device list unavailable");
-            var list = new char[length];
-            if (CM_Get_Device_ID_ListW(null, list, length, Present) != 0) return new(false, [], "PnP enumeration failed");
+            presentIds ??= PresentIds();
+            if (presentIds.Length == 0) return new(false, [], "PnP device list unavailable");
             string token = "USB\\VID_" + vid.Replace("0x", "", StringComparison.OrdinalIgnoreCase) + "&PID_" + pid.Replace("0x", "", StringComparison.OrdinalIgnoreCase);
             var result = new List<VirtualPnpDevice>();
-            foreach (string id in new string(list).Split('\0', StringSplitOptions.RemoveEmptyEntries)) {
+            foreach (string id in presentIds) {
                 if (!id.StartsWith(token, StringComparison.OrdinalIgnoreCase) || id.Contains("&MI_", StringComparison.OrdinalIgnoreCase)) continue;
                 if (CM_Locate_DevNodeW(out uint node, id, 0) != 0 || !IsUsbipTree(node)) continue;
                 Match match = PortPattern.Match(Property(node, 0xE));

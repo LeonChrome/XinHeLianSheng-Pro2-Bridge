@@ -25,6 +25,13 @@ internal static class Program
         Directory.CreateDirectory(output);
         try
         {
+            if (args.Contains("--slim-only"))
+            {
+                TestReleasePackaging();
+                SlimReleaseTests.Run(Check, output);
+                Console.WriteLine($"PASS: {checks} release, storage, health, idle and FD2 assertions.");
+                return 0;
+            }
             if (args.Contains("--host-resume-only"))
             {
                 HostResumeRegressionTests.Run(Check);
@@ -271,6 +278,7 @@ internal static class Program
                 return 0;
             }
             TestReleasePackaging();
+            SlimReleaseTests.Run(Check, output);
             GameGlyphV03RegressionTests.Run(Check, output);
             UsbipDiscoveryRegressionTests.Run(Check, output);
             EnvironmentDiagnosticsRegressionTests.RunAsync(Check).GetAwaiter().GetResult();
@@ -365,11 +373,11 @@ internal static class Program
     private static void TestReleasePackaging()
     {
         var assembly = typeof(MainWindow).Assembly;
-        Check(assembly.GetName().Version == new Version(4,5,4,0), "v4.5.4 release assembly version");
-        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.5.4.0",
-            "v4.5.4 file version");
+        Check(assembly.GetName().Version == new Version(4,6,0,0), "v4.6.0 release assembly version");
+        Check(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version == "4.6.0.0",
+            "v4.6.0 file version");
         Check(assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            is "4.5.4" or "4.5.4-ui-compatible", "v4.5.4 release metadata");
+            is "4.6.0" or "4.6.0-ui-compatible", "v4.6.0 release metadata");
         Check(Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,48,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(64,64,64) &&
             !Ps5NativeHidDiagnostics.MatchesNativeReportSizes(78,48,64),
@@ -393,12 +401,11 @@ internal static class Program
         Check(typeof(MainViewModel).GetMethod("TestBatteryFollowupForLaunchAsync") == null &&
             typeof(MainViewModel).GetMethod("TestLiveBatteryReadForLaunchAsync") == null,
             "formal release has no automatic battery experiment entry");
-        foreach (string name in new[] { "Embedded.viiper.haptic.exe", "Embedded.usbip.installer" })
-        {
-            using var binary = assembly.GetManifestResourceStream(name);
-            Check(binary != null && binary.Length > 1000, "release includes offline setup binary " + name);
-            Check(binary!.ReadByte() == 'M' && binary.ReadByte() == 'Z', "embedded setup PE signature " + name);
-        }
+        using (var installer = assembly.GetManifestResourceStream("Embedded.usbip.installer"))
+            Check(installer != null && installer.Length > 1000 && installer.ReadByte() == 'M' && installer.ReadByte() == 'Z', "offline USBIP installer");
+        Check(assembly.GetType("Pro2WirelessExperiment.ExperimentWindow") == null &&
+            assembly.GetType("Y700Switch2V60Viiper.Pro2Illustration") == null &&
+            assembly.GetType("Y700Switch2V60Viiper.WirelessPro1HandshakePolicy") == null, "test-only types excluded from shipping application");
         foreach (string name in new[] { "Embedded.viiper.haptic.license", "Embedded.usbip.license" })
         {
             using var license = assembly.GetManifestResourceStream(name);
@@ -1219,7 +1226,7 @@ internal static class Program
         Pump(window);
         Check(Descendants<ScrollViewer>(window).Where(s=>s.IsVisible).All(s=>s.ComputedHorizontalScrollBarVisibility!=Visibility.Visible),"unified home has no horizontal overflow");
         vm.SelectOutputDestinationCommand.Execute("local");Pump(window);
-        Check(vm.IsLocalOutput&&vm.CanUseNativePro2Output&&!vm.WirelessRelayModeActive,"returning local leaves no relay ownership");
+        Check(vm.IsLocalOutput&&vm.CanUseNativePro2Output&&!vm.HasWirelessOutput,"returning local leaves no relay ownership");
         var tabs=(TabControl)window.FindName("MainTabs");
         vm.SelectCompactModeCommand.Execute("Pro2"); Pump(window);
         tabs.SelectedIndex=1;
@@ -1491,12 +1498,6 @@ internal static class Program
         vm.RuntimeBatteryRefreshEnabled = false;
         Check(vm.Pro2Slots.All(s => !s.InputSource.RuntimeBatteryRefreshEnabled), "UI switch disables every slot worker");
         vm.RuntimeBatteryRefreshEnabled = true;
-        var illustration = new Pro2Illustration();
-        var art = (Image)illustration.Content;
-        Check(art.Source is BitmapSource bitmap && bitmap.PixelWidth > 1000 && bitmap.PixelHeight > 500,
-            "controller artwork decodes from the embedded high resolution image");
-        Check(art.Stretch == Stretch.Uniform && System.Windows.Automation.AutomationProperties.GetName(illustration).Contains("上 X、右 A、下 B、左 Y"),
-            "controller illustration keeps proportions and accessible physical button positions");
         TestCompatibleHome(window, vm, source);
         typeof(Pro2BleInputSource).GetMethod("ResetLiveState", sourceFlags)!.Invoke(source, null);
         typeof(Pro2BleInputSource).GetProperty(nameof(Pro2BleInputSource.IsRunning))!.SetValue(source, false);
@@ -1629,6 +1630,10 @@ internal static class Program
         vm.RearEditingMode = "Xbox";
         tabs.SelectedIndex = 2; vm.EditingExtra=false; Pump(window);
         var faceView = Descendants<FaceMappingView>(window).Single();
+        var art = (Image)faceView.FindName("MappingControllerImage");
+        Check(art.Stretch == Stretch.Uniform && art.Source is BitmapSource { PixelHeight: > 500 } &&
+            System.Windows.Automation.AutomationProperties.GetName(art).Contains("上 X、右 A、下 B、左 Y"),
+            "actual mapping screen preserves controller proportions and accessible button positions");
         Check(((Image)faceView.FindName("MappingControllerImage")).Source is BitmapSource faceBitmap && faceBitmap.PixelWidth > 1000,
             "offline mapping page decodes the supplied controller image");
         vm.FaceEditingMode = ViiperVirtualMode.DualSenseLike;
@@ -1791,6 +1796,15 @@ internal static class Program
                 vm.ShowDiagnostics = tab == 3;
                 Pump(window);
                 Save(window, "ui-" + size + "-tab-" + tab + ".png");
+                if (tab == 3)
+                {
+                    var cleanup = (Button)window.FindName("HistoryCleanupButton");
+                    cleanup.BringIntoView();
+                    Pump(window);
+                    Check(cleanup.IsVisible && cleanup.ActualWidth > 80 && cleanup.ActualHeight > 15,
+                        "settings exposes cache review at both tested sizes");
+                    Save(window, "ui-" + size + "-history.png");
+                }
                 Check(window.ActualWidth > 0 && window.ActualHeight > 0, "WPF layout " + size + "/" + tab);
             }
         }

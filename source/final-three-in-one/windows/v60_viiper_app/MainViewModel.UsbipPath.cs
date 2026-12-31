@@ -55,6 +55,7 @@ public sealed partial class MainViewModel
             return;
         }
         InitializeEnvironmentInfo();
+        _ = RotateHistoryAsync();
         if (FirstSetup) return; // First-run discovery checks local output after both scans.
         await RunExclusiveAsync("检查 USBIP", async token =>
         {

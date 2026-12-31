@@ -505,11 +505,7 @@ public sealed class Pro2HidReportParser
         int offset,
         int maxSamples)
     {
-        SwitchImuRawBlock block =
-            ProfessionalImuConverter.DecodeSwitchImuSamples(payload, offset, maxSamples);
-        state.SwitchRawImuSamples = block.Samples;
-        state.SwitchRawImuOffset = block.Offset;
-        state.SwitchRawImuBytesHex = block.RawBytesHex;
+        state.CaptureRawImu(payload, offset, maxSamples);
     }
 
     private sealed class AxisCalibration

@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace Y700Switch2V60Viiper;
 
@@ -53,9 +55,18 @@ public sealed class GamepadState
     public short GyroX { get; set; }
     public short GyroY { get; set; }
     public short GyroZ { get; set; }
-    public SwitchImuRawSample[] SwitchRawImuSamples { get; set; } = [];
+    private RawImuFrame? rawImu;
+    public SwitchImuRawSample[] SwitchRawImuSamples
+    {
+        get => rawImu?.Read().Samples ?? [];
+        set => rawImu = new(value, SwitchRawImuBytesHex);
+    }
     public int SwitchRawImuOffset { get; set; } = -1;
-    public string SwitchRawImuBytesHex { get; set; } = "";
+    public string SwitchRawImuBytesHex
+    {
+        get => rawImu?.Read().RawBytesHex ?? "";
+        set => rawImu = new(SwitchRawImuSamples, value);
+    }
     // Native Switch 2 motion clock from FD2, in microseconds. This is kept
     // separate from SourceTimestampTicks, which measures Windows delivery.
     public uint MotionTimestampUs { get; set; }
@@ -74,6 +85,79 @@ public sealed class GamepadState
     public uint Updates { get; set; }
 
     public bool IsPressed(GamepadButtons button) => (Buttons & button) != 0;
+
+    // The input buffer may be reused as soon as parsing returns. Keep only the
+    // original IMU bytes. All clones of this frame share one diagnostic decode.
+    internal void CaptureRawImu(ReadOnlySpan<byte> payload, int offset, int maxSamples)
+    {
+        SwitchRawImuOffset = offset;
+        int count = Math.Min(maxSamples, (payload.Length - offset) / 12);
+        rawImu = new(payload.Slice(offset, count * 12), offset);
+    }
+
+    internal void CopyRawImuFrom(GamepadState source)
+    {
+        rawImu = source.rawImu;
+        SwitchRawImuOffset = source.SwitchRawImuOffset;
+    }
+
+    // Called once by the BLE callback before the first clone is published.
+    internal void StampBleNotification(long ticks, ulong sequence)
+    {
+        SourceTimestampTicks = ticks;
+        RawNotificationSequence = sequence;
+        if (rawImu != null)
+        {
+            rawImu.Ticks = ticks;
+            rawImu.Sequence = sequence;
+        }
+    }
+
+    private sealed class RawImuFrame
+    {
+        [InlineArray(3 * 12)]
+        private struct ImuBytes { private byte first; }
+
+        private ImuBytes bytes;
+        private readonly int count;
+        private readonly int offset;
+        private SwitchImuRawBlock decoded;
+        public long Ticks;
+        public ulong Sequence;
+
+        public RawImuFrame(ReadOnlySpan<byte> data, int offset)
+        {
+            data.CopyTo(bytes);
+            count = data.Length / 12;
+            this.offset = offset;
+        }
+
+        public RawImuFrame(SwitchImuRawSample[] samples, string hex) =>
+            decoded = new(samples, -1, hex);
+
+        public SwitchImuRawBlock Read()
+        {
+            // Only diagnostic consumers take this lock. Publish complete, stamped
+            // samples even if the same notification is read on several threads.
+            lock (this)
+            {
+                if (decoded.Samples != null) return decoded;
+                var block = ProfessionalImuConverter.DecodeSwitchImuSamples(bytes, 0, count);
+                for (int i = 0; i < block.Samples.Length; ++i)
+                {
+                    var sample = block.Samples[i] with { Offset = offset + i * 12 };
+                    if (Ticks != 0 || Sequence != 0)
+                    {
+                        long ticks = Ticks - (count - 1 - i) * (Stopwatch.Frequency / 200);
+                        sample = ProfessionalImuConverter.Stamp(sample, ticks > 0 ? ticks : Ticks, Sequence);
+                    }
+                    block.Samples[i] = sample;
+                }
+                decoded = block with { Offset = offset };
+                return decoded;
+            }
+        }
+    }
 
     public GamepadState Clone()
     {

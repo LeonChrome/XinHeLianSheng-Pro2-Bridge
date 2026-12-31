@@ -393,7 +393,6 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                 ? rateBaseline.Updates : 0);
         uint lastSeenUpdates = 0;
         long lastRateTicks = 0;
-        long lastLoopTicks = 0;
         long lastControlTicks = 0;
         uint? lastPushedUpdate = null;
         uint lastMotionUpdate = 0;
@@ -431,18 +430,7 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                 throw;
             }
         }
-        var intervalSourceAgeSamples = new List<double>((int)PerformanceLogIntervalFrames);
-        var intervalLoopGapSamples = new List<double>((int)PerformanceLogIntervalFrames);
-        var intervalWriteSamplesMs = new List<double>((int)PerformanceLogIntervalFrames);
-        double intervalWriteMsSum = 0;
-        double intervalWriteMaxMs = 0;
-        ulong intervalWriteSamples = 0;
-        ulong intervalWriteOver2Ms = 0;
-        ulong intervalWriteOver8Ms = 0;
-        double intervalLoopGapMaxMs = 0;
-        ulong intervalLoopGapOver8Ms = 0;
-        ulong intervalLoopGapOver16Ms = 0;
-        double intervalSourceAgeMaxMs = 0;
+        var timing = new ViiperTimingWindow();
         string lastSource = "";
         bool inputRateDegraded = false;
         string lastProfessionalImuTelemetry = "";
@@ -475,21 +463,7 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                    : timer!.WaitForNextTick(cancellationToken)))
         {
             long loopTicks = Stopwatch.GetTimestamp();
-            if (lastLoopTicks != 0)
-            {
-                double loopGapMs = TicksToMilliseconds(loopTicks - lastLoopTicks);
-                intervalLoopGapMaxMs = Math.Max(intervalLoopGapMaxMs, loopGapMs);
-                if (loopGapMs >= 8)
-                {
-                    intervalLoopGapOver8Ms++;
-                }
-                if (loopGapMs >= 16)
-                {
-                    intervalLoopGapOver16Ms++;
-                }
-                intervalLoopGapSamples.Add(loopGapMs);
-            }
-            lastLoopTicks = loopTicks;
+            timing.BeginLoop(loopTicks);
 
             double sourceRateHz = inputSource is IGamepadInputRateSource rateSource
                 ? rateSource.CurrentParsedRateHz
@@ -628,8 +602,7 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                 if (age < TimeSpan.FromMinutes(1))
                 {
                     double ageMs = age.TotalMilliseconds;
-                    intervalSourceAgeMaxMs = Math.Max(intervalSourceAgeMaxMs, ageMs);
-                    intervalSourceAgeSamples.Add(ageMs);
+                    timing.RecordSourceAge(ageMs);
                     CountAgeBucket(
                         ageMs,
                         ref age0To20,
@@ -749,18 +722,7 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                 lastVirtualWriteTicks = Stopwatch.GetTimestamp();
                 imuTelemetry.Record(profile, packet, packetSourceState);
                 double writeMs = TicksToMilliseconds(lastVirtualWriteTicks - writeStartTicks);
-                intervalWriteSamples++;
-                intervalWriteMsSum += writeMs;
-                intervalWriteSamplesMs.Add(writeMs);
-                intervalWriteMaxMs = Math.Max(intervalWriteMaxMs, writeMs);
-                if (writeMs >= 2)
-                {
-                    intervalWriteOver2Ms++;
-                }
-                if (writeMs >= 8)
-                {
-                    intervalWriteOver8Ms++;
-                }
+                timing.RecordWrite(writeMs);
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
@@ -848,24 +810,22 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                         " source_age_bucket_33_50=" + age33To50 +
                         " source_age_bucket_50_100=" + age50To100 +
                         " source_age_bucket_over100=" + ageOver100;
-                    double avgWriteMs = intervalWriteSamples == 0
-                        ? 0
-                        : intervalWriteMsSum / intervalWriteSamples;
+                    var (gaps, writes, ages) = timing.Drain();
                     rateSummary +=
-                        " loop_gap_max_ms=" + intervalLoopGapMaxMs.ToString("F2") +
-                        " loop_gap_p95_ms=" + Percentile(intervalLoopGapSamples, 95).ToString("F2") +
-                        " loop_gap_p99_ms=" + Percentile(intervalLoopGapSamples, 99).ToString("F2") +
-                        " loop_gap_over8=" + intervalLoopGapOver8Ms +
-                        " loop_gap_over16=" + intervalLoopGapOver16Ms +
-                        " viiper_write_avg_ms=" + avgWriteMs.ToString("F3") +
-                        " viiper_write_max_ms=" + intervalWriteMaxMs.ToString("F3") +
-                        " viiper_write_p95_ms=" + Percentile(intervalWriteSamplesMs, 95).ToString("F3") +
-                        " viiper_write_p99_ms=" + Percentile(intervalWriteSamplesMs, 99).ToString("F3") +
-                        " viiper_write_over2=" + intervalWriteOver2Ms +
-                        " viiper_write_over8=" + intervalWriteOver8Ms +
-                        " source_age_max_ms=" + intervalSourceAgeMaxMs.ToString("F1") +
-                        " source_age_p95_ms=" + Percentile(intervalSourceAgeSamples, 95).ToString("F1") +
-                        " source_age_p99_ms=" + Percentile(intervalSourceAgeSamples, 99).ToString("F1") +
+                        " loop_gap_max_ms=" + gaps.Max.ToString("F2") +
+                        " loop_gap_p95_ms=" + gaps.P95.ToString("F2") +
+                        " loop_gap_p99_ms=" + gaps.P99.ToString("F2") +
+                        " loop_gap_over8=" + gaps.OverLower +
+                        " loop_gap_over16=" + gaps.OverUpper +
+                        " viiper_write_avg_ms=" + writes.Average.ToString("F3") +
+                        " viiper_write_max_ms=" + writes.Max.ToString("F3") +
+                        " viiper_write_p95_ms=" + writes.P95.ToString("F3") +
+                        " viiper_write_p99_ms=" + writes.P99.ToString("F3") +
+                        " viiper_write_over2=" + writes.OverLower +
+                        " viiper_write_over8=" + writes.OverUpper +
+                        " source_age_max_ms=" + ages.Max.ToString("F1") +
+                        " source_age_p95_ms=" + ages.P95.ToString("F1") +
+                        " source_age_p99_ms=" + ages.P99.ToString("F1") +
                         " usbip_attach_count=" + usbipAttachCount +
                         " usbip_detach_count=" + UsbipDetachCount +
                         " device_recreate_count=" + DeviceRecreateCount +
@@ -897,18 +857,6 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
                             rateSummary += " hid_audit=\"" + SanitizeLogValue(lastProfessionalHidAuditTelemetry) + "\"";
                         }
                     }
-                    intervalWriteMsSum = 0;
-                    intervalWriteMaxMs = 0;
-                    intervalWriteSamples = 0;
-                    intervalWriteOver2Ms = 0;
-                    intervalWriteOver8Ms = 0;
-                    intervalLoopGapMaxMs = 0;
-                    intervalLoopGapOver8Ms = 0;
-                    intervalLoopGapOver16Ms = 0;
-                    intervalLoopGapSamples.Clear();
-                    intervalSourceAgeMaxMs = 0;
-                    intervalSourceAgeSamples.Clear();
-                    intervalWriteSamplesMs.Clear();
                     statePushCount = 0;
                     stateReuseCount = 0;
                     sameStatePushMax = currentSameStatePushes;
@@ -950,27 +898,6 @@ public sealed partial class ViiperBridgeSession : IAsyncDisposable
     private static double TicksToMilliseconds(long ticks)
     {
         return ticks * 1000.0 / Stopwatch.Frequency;
-    }
-
-    private static double Percentile(IReadOnlyList<double> values, double percentile)
-    {
-        if (values.Count == 0)
-        {
-            return 0;
-        }
-
-        double[] sorted = values.ToArray();
-        Array.Sort(sorted);
-        double position = (sorted.Length - 1) * Math.Clamp(percentile, 0, 100) / 100.0;
-        int lower = (int)Math.Floor(position);
-        int upper = (int)Math.Ceiling(position);
-        if (lower == upper)
-        {
-            return sorted[lower];
-        }
-
-        double weight = position - lower;
-        return sorted[lower] * (1.0 - weight) + sorted[upper] * weight;
     }
 
     private static void CountAgeBucket(

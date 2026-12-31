@@ -69,17 +69,25 @@ public sealed partial class MainViewModel
     private void InitializeEnvironmentInfo()
     {
         if (previewOnly) { environmentInfoStatus = "界面预览：未查询系统设备"; return; }
-        _ = RefreshEnvironmentInfoAsync();
+        // Keep the adapter summary available without launching the event viewer tool.
+        environmentRefreshTask = CaptureEnvironmentInfoAsync(lifetimeCts.Token, includeEvents: false);
     }
 
-    public Task RefreshEnvironmentInfoAsync()
+    public async Task RefreshEnvironmentInfoAsync()
     {
-        if (previewOnly || shuttingDown) return Task.CompletedTask;
-        if (environmentRefreshTask is { IsCompleted: false }) return environmentRefreshTask;
-        return environmentRefreshTask = CaptureEnvironmentInfoAsync(lifetimeCts.Token);
+        if (previewOnly || shuttingDown) return;
+        if (environmentRefreshTask is { IsCompleted: false } pending)
+        {
+            await pending;
+            if (eventsCaptured || shuttingDown) return;
+            if (environmentRefreshTask is { IsCompleted: false } inFlight) { await inFlight; return; }
+        }
+        environmentRefreshTask = CaptureEnvironmentInfoAsync(lifetimeCts.Token, includeEvents: true);
+        await environmentRefreshTask;
     }
 
-    private async Task CaptureEnvironmentInfoAsync(CancellationToken token)
+    private bool eventsCaptured;
+    private async Task CaptureEnvironmentInfoAsync(CancellationToken token, bool includeEvents)
     {
         environmentInfoBusy = true;
         environmentInfoStatus = "只读采集中…不会断开手柄或修改蓝牙设置";
@@ -87,7 +95,11 @@ public sealed partial class MainViewModel
         try
         {
             SystemBluetoothSnapshot snapshot = await SystemBluetoothDiagnostics.CaptureAsync(token);
-            deviceEventEvidence = await WindowsDeviceEventEvidence.CaptureAsync(token);
+            if (includeEvents)
+            {
+                deviceEventEvidence = await WindowsDeviceEventEvidence.CaptureAsync(token);
+                eventsCaptured = true;
+            }
             if (shuttingDown || token.IsCancellationRequested) return;
             ApplyEnvironmentSnapshot(snapshot);
             foreach (string line in SystemBluetoothDiagnostics.LogLines(snapshot)) AppendLog(line);
@@ -145,7 +157,7 @@ public sealed partial class MainViewModel
 
     public async Task ExportEnvironmentInfoAsync(string path)
     {
-        if (environmentSnapshot == null && !previewOnly) await RefreshEnvironmentInfoAsync();
+        if ((environmentSnapshot == null || !eventsCaptured) && !previewOnly) await RefreshEnvironmentInfoAsync();
         string report = EnvironmentReportText;
         await File.WriteAllTextAsync(path, report, new UTF8Encoding(false));
         environmentInfoStatus = "已保存：" + path;

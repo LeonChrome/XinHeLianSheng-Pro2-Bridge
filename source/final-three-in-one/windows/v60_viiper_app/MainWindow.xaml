@@ -10,7 +10,6 @@
         <ResourceDictionary>
         <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="UltraTheme.xaml"/><ResourceDictionary Source="HomeRouteTheme.xaml"/></ResourceDictionary.MergedDictionaries>
         <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
-        <local:RearKeyColumnsConverter x:Key="RearColumns"/>
         <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="FontWeight" Value="Normal"/></Style>
         <Style x:Key="SettingsCard" TargetType="Border" BasedOn="{StaticResource Card}">
             <Setter Property="Padding" Value="12"/>
@@ -849,6 +848,8 @@
                                         <TextBlock Text="{Binding Ps5GyroScaleText}" Style="{StaticResource MutedText}"/>
                                         <WrapPanel IsEnabled="{Binding CanOperate}">
                                             <Button Content="导出诊断包" Command="{Binding ExportDiagnosticsLogCommand}"/>
+                                            <Button x:Name="HistoryCleanupButton" IsEnabled="{Binding CanManageRuntime}" Content="清理旧版缓存…" Click="CleanHistory_Click"
+                                                    ToolTip="先查看旧版运行文件和过期日志，再确认清理。保留设置、配对和恢复备份。"/>
                                             <Button Content="BLE 实测 15 秒" Command="{Binding RunWin10BleDiagnosticCommand}"/>
                                             <Button Content="清理残留虚拟设备" Command="{Binding CleanupStaleVirtualDevicesCommand}"/>
                                             <Button Content="修复 USBIP 驱动" Command="{Binding InstallUsbipCommand}"/>

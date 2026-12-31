@@ -361,6 +361,27 @@ public partial class MainWindow : Window
         catch (Exception ex) { System.Windows.MessageBox.Show(this, ex.Message, "复制未完成", MessageBoxButton.OK, MessageBoxImage.Information); }
     }
 
+    private async void CleanHistory_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm || !vm.CanManageRuntime || shutdownInProgress) return;
+        HistoryCleanupButton.SetCurrentValue(IsEnabledProperty, false);
+        var original = HistoryCleanupButton.Content;
+        HistoryCleanupButton.Content = "正在核对文件…";
+        try
+        {
+            await vm.CleanHistoryAsync(summary => !shutdownInProgress && vm.CanManageRuntime &&
+                System.Windows.MessageBox.Show(this, summary +
+                    "\n\n仅清理核对通过的旧版缓存和过期日志。保留设置、配对、驱动备份及最近版本。清理后无法撤销。",
+                    "确认清理", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes,
+                message => { if (!shutdownInProgress) System.Windows.MessageBox.Show(this, message, "旧版缓存", MessageBoxButton.OK, MessageBoxImage.Information); });
+        }
+        finally
+        {
+            HistoryCleanupButton.Content = original;
+            HistoryCleanupButton.GetBindingExpression(IsEnabledProperty)?.UpdateTarget();
+        }
+    }
+
     private void EnvironmentInfo_Click(object sender, RoutedEventArgs e)
     {
         if (environmentInfoWindow != null) { environmentInfoWindow.Activate(); return; }
@@ -369,6 +390,7 @@ public partial class MainWindow : Window
             Height = Math.Min(640, ActualHeight), MinWidth = Math.Min(440, ActualWidth),
             MinHeight = Math.Min(340, ActualHeight) };
         environmentInfoWindow = dialog;
+        _ = vm.RefreshEnvironmentInfoAsync();
         dialog.Closed += (_, _) => environmentInfoWindow = null;
         dialog.Show();
     }

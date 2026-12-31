@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Y700Switch2V60Viiper;
 
-// Non-blocking producers, one bounded file worker. Never deletes previous logs.
+// One bounded file worker. Retention runs separately and skips the current session.
 public sealed class SessionLogWriter : IAsyncDisposable
 {
     private const long MaxPersistentLogBytes = 8L * 1024L * 1024L;
@@ -69,7 +69,7 @@ public sealed class SessionLogWriter : IAsyncDisposable
                 FileAccess.Write, FileShare.ReadWrite, 65536, useAsync: true);
             await using var writer = new StreamWriter(file, new UTF8Encoding(false), 16384);
             // Only our newly-created, unique session snapshot is rewritten.
-            // The original capped log and ALL historical session files are preserved.
+            // Never truncate earlier sessions here.
             await using var recentFile = new FileStream(RecentFilePath, FileMode.CreateNew,
                 FileAccess.Write, FileShare.ReadWrite, 16384, useAsync: true);
             var recent = new RecentSessionStatus();

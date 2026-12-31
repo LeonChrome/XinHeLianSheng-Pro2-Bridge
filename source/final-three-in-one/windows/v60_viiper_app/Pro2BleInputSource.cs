@@ -2914,7 +2914,7 @@ public sealed partial class Pro2BleInputSource :
                     "[PRO2_FD2_PARSE_FAIL] first len=" + data.Length +
                     " raw_hex=" + Convert.ToHexString(data));
             }
-            if (isFd2)
+            if (isFd2 && spikeRecorder.CaptureEnabled)
             {
                 spikeRecorder.AddFrame(new Pro2Fd2FrameSnapshot(
                     parseSeq,
@@ -2942,21 +2942,7 @@ public sealed partial class Pro2BleInputSource :
             if (isFd2) fd2InputParsedCount++;
         }
 
-        state.SourceTimestampTicks = nowTicks;
-        state.RawNotificationSequence = parseSeq;
-        if (state.SwitchRawImuSamples.Length > 0)
-        {
-            long imuSubSampleSpacingTicks = Stopwatch.Frequency / 200; // Switch-style IMU sub-samples are 5 ms apart.
-            for (int i = 0; i < state.SwitchRawImuSamples.Length; i++)
-            {
-                int samplesAfterThis = state.SwitchRawImuSamples.Length - 1 - i;
-                long sampleTicks = nowTicks - samplesAfterThis * imuSubSampleSpacingTicks;
-                state.SwitchRawImuSamples[i] = ProfessionalImuConverter.Stamp(
-                    state.SwitchRawImuSamples[i],
-                    sampleTicks > 0 ? sampleTicks : nowTicks,
-                    parseSeq);
-            }
-        }
+        state.StampBleNotification(nowTicks, parseSeq);
 
         lock (gate)
         {
@@ -3761,23 +3747,6 @@ public sealed partial class Pro2BleInputSource :
         }
     }
 
-    private async Task<bool> WaitForLiveInputAsync(TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        DateTimeOffset deadline = DateTimeOffset.UtcNow + timeout;
-        while (DateTimeOffset.UtcNow < deadline)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (HasFreshInput(TimeSpan.FromMilliseconds(500)))
-            {
-                return true;
-            }
-
-            await Task.Delay(50, cancellationToken);
-        }
-
-        return false;
-    }
-
     private bool CommitFirstLiveFrame(TaskCompletionSource<bool> firstFrame, bool interactive)
     {
         lock (gate)
@@ -4525,9 +4494,7 @@ public sealed partial class Pro2BleInputSource :
         destination.GyroX = source.GyroX;
         destination.GyroY = source.GyroY;
         destination.GyroZ = source.GyroZ;
-        destination.SwitchRawImuSamples = source.SwitchRawImuSamples;
-        destination.SwitchRawImuOffset = source.SwitchRawImuOffset;
-        destination.SwitchRawImuBytesHex = source.SwitchRawImuBytesHex;
+        destination.CopyRawImuFrom(source);
         destination.MotionTimestampUs = source.MotionTimestampUs;
     }
 

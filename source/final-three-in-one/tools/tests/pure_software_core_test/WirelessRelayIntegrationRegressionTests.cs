@@ -25,13 +25,20 @@ internal static class WirelessRelayIntegrationRegressionTests
         var vm=new MainViewModel(previewOnly:true);
         try
         {
-            check(await vm.EnterWirelessRelayModeAsync(),"existing manager can transfer exclusive input ownership to relay mode");
-            check(vm.WirelessRelayModeActive&&!vm.CanOperate&&!vm.CanStart&&!vm.CanManageRuntime,"local output and runtime actions blocked while the relay owns input");
-            check(!await vm.EnterWirelessRelayModeAsync(),"a second relay window cannot acquire input ownership again");
-            vm.ConnectPro2InputCommand.Execute(null);
-            check(!vm.Running&&!vm.AutoReconnectEnabled,"local connect command cannot restart BLE or virtual USB while relaying");
-            vm.ExitWirelessRelayMode();
-            check(!vm.WirelessRelayModeActive&&vm.CanOperate&&!vm.AutoReconnectEnabled,"leaving relay restores local controls without automatic reconnection");
+            // Use the same ownership indicator as the integrated relay. No radio or USB calls.
+            await using var owner = new ExperimentSession(Path.Combine(output, "offline-owner"));
+            var field = typeof(MainViewModel).GetField("wirelessOutput",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            field.SetValue(vm, owner);
+            try
+            {
+                check(vm.HasWirelessOutput && !vm.CanOperate && !vm.CanStart && !vm.CanManageRuntime, "local actions blocked while the relay owns input");
+                vm.ConnectPro2InputCommand.Execute(null);
+                check(!vm.Running && !vm.AutoReconnectEnabled && ReferenceEquals(owner, field.GetValue(vm)),
+                    "a second connection cannot replace the relay or restart BLE while relaying");
+            }
+            finally { field.SetValue(vm, null); }
+            check(!vm.HasWirelessOutput&&vm.CanOperate&&!vm.AutoReconnectEnabled,"leaving relay restores local controls without automatic reconnection");
         }
         finally{await vm.ShutdownAsync();}
         await TestTransientLinkAsync(check,output,extracted);

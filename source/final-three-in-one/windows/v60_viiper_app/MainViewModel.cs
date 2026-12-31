@@ -5,8 +5,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
-using System.Reflection;
-using System.Security.Cryptography;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
@@ -113,17 +111,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             slot.InputSource.DisconnectDetected +=
                 signal => OnPro2DisconnectDetected(slotIndex, signal);
         }
-        PingCommand = new RelayCommand(_ => RunExclusiveAsync("Ping VIIPER", PingAsync));
         InstallUsbipCommand = new RelayCommand(_ => RunExclusiveAsync("安装/修复 usbip-win2", InstallUsbipAsync));
         InitializeUsbipPathCommands();
-        StartViiperServerCommand = new RelayCommand(_ => RunExclusiveAsync("启动本地 VIIPER", StartLocalViiperServerAsync));
-        ScanPro2InputCommand = new RelayCommand(_ => RunExclusiveAsync("扫描 Pro2 BLE", ScanPro2InputAsync));
         ConnectPro2InputCommand = new RelayCommand(_ => RunExclusiveAsync("进入游戏", token =>
             IsBluetoothOutput ? StartWirelessOutputCoreAsync(token) : ConnectLocalSelectionAsync(token),
             allowWirelessOperation: IsBluetoothOutput));
-        DisconnectPro2InputCommand = new RelayCommand(_ => RunExclusiveAsync("断开 Pro2 BLE", DisconnectPro2InputAsync));
         CalibrateSourceGyroCommand = new RelayCommand(_ => RunExclusiveAsync("校准真实 Pro2 陀螺仪", CalibrateSourceGyroAsync));
-        FixAudioDefaultsCommand = new RelayCommand(_ => RunExclusiveAsync("修复音频默认设备", FixAudioDefaultsAsync));
         RunWin10BleDiagnosticCommand = new RelayCommand(_ => RunExclusiveAsync(
             "Win10 BLE Turbo 诊断",
             RunWin10BleDiagnosticAsync));
@@ -134,13 +127,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         RestoreBleTurboCommand = new RelayCommand(_ => RunExclusiveAsync(
             "恢复 Win10 BLE 参数",
             token => RunBleTurboConfiguratorAsync(restore: true, token)));
-        DumpControllerEnumerationCommand = new RelayCommand(_ => RunExclusiveAsync("设备枚举诊断", DumpControllerEnumerationAsync));
         CleanupStaleVirtualDevicesCommand = new RelayCommand(_ => RunExclusiveAsync("清理残留虚拟设备", CleanupStaleVirtualDevicesAsync));
         RefreshSteamControllerCacheCommand = new RelayCommand(_ => RunExclusiveAsync("刷新 Steam 控制器缓存", RefreshSteamControllerCacheAsync));
         ExportDiagnosticsLogCommand = new RelayCommand(_ => RunExclusiveAsync("导出诊断包", ExportDiagnosticsLogAsync));
-        ScanPro2SlotCommand = new RelayCommand(parameter => RunExclusiveAsync(
-            "扫描 Pro2 Slot",
-            token => ScanPro2SlotAsync(SlotFromParameter(parameter), token)));
         ConnectPro2SlotCommand = new RelayCommand(parameter => RunExclusiveAsync(
             "连接 Pro2 Slot",
             token => SlotFromParameter(parameter) is { } slot ? ConnectConfiguredSlotAsync(slot, token) : Task.CompletedTask));
@@ -159,35 +148,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         StartPro1Command = new RelayCommand(_ => RunExclusiveAsync(
             "切换 Pro1 / Switch Pro",
             token => SwitchModeAsync(ViiperDeviceProfile.Pro1, token)));
-        StartDualSenseProfessionalImuCommand = new RelayCommand(_ => RunExclusiveAsync(
-            "切换 PS5 Professional IMU Test",
-            token => SwitchModeAsync(ViiperDeviceProfile.DualSenseProfessionalImuTest, token)));
         StartPro2Command = new RelayCommand(_ => RunExclusiveAsync(
             "切换 Pro2 / Nintendo",
             token => SwitchModeAsync(ViiperDeviceProfile.Pro2, token)));
         StartXboxCommand = new RelayCommand(_ => RunExclusiveAsync(
             "切换 Xbox / XInput",
             token => SwitchModeAsync(ViiperDeviceProfile.Xbox, token)));
-        StartXboxProfessionalImuCommand = new RelayCommand(_ => RunExclusiveAsync(
-            "切换 Xbox Professional IMU Test",
-            token => SwitchModeAsync(ViiperDeviceProfile.XboxProfessionalImuTest, token)));
-        CalibrateGyroBiasCommand = new RelayCommand(_ =>
-            ExecuteProfessionalImuAction("Calibrate Gyro Bias 3s", s => s.StartGyroBiasCalibration()));
-        ResetGyroBiasCommand = new RelayCommand(_ =>
-            ExecuteProfessionalImuAction("Reset Gyro Bias", s => s.ResetGyroBias()));
-        ResetIntegralCommand = new RelayCommand(_ =>
-            ExecuteProfessionalImuAction("Reset Integral", s => s.ResetProfessionalIntegral()));
-        StartPitch90TestCommand = new RelayCommand(_ =>
-            ExecuteProfessionalImuAction("Start Pitch 90° Test", s => s.StartNinetyDegreeTest(ProfessionalImuTestAxis.Pitch)));
-        StartYaw90TestCommand = new RelayCommand(_ =>
-            ExecuteProfessionalImuAction("Start Yaw 90° Test", s => s.StartNinetyDegreeTest(ProfessionalImuTestAxis.Yaw)));
-        StartRoll90TestCommand = new RelayCommand(_ =>
-            ExecuteProfessionalImuAction("Start Roll 90° Test", s => s.StartNinetyDegreeTest(ProfessionalImuTestAxis.Roll)));
-        Stop90TestCommand = new RelayCommand(_ =>
-            ExecuteProfessionalImuAction("Stop 90° Test", s => s.StopNinetyDegreeTest()));
-        PulseGyroXCommand = new RelayCommand(_ => StartProfessionalHidPulse("X"));
-        PulseGyroYCommand = new RelayCommand(_ => StartProfessionalHidPulse("Y"));
-        PulseGyroZCommand = new RelayCommand(_ => StartProfessionalHidPulse("Z"));
         StopCommand = new RelayCommand(_ => RunExclusiveAsync("停止虚拟设备", _ => StopAsync()));
         ClearLogCommand = new RelayCommand(_ => ClearLog());
         InitializePresetControls();
@@ -252,7 +218,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             "digital_edges=bounded_fifo ps5_invalid_gravity=positive_y " +
             "stick=source_calibrated_no_extra_center_snap pcm=two_peak_lossy");
         if (!Bootstrap.SafeStartup) AppendLog("[BLE_COMPATIBILITY] " + BleCompatibilityInspector.Current.Telemetry);
-        AppendLog("[LOG_POLICY] previous logs preserved; async bounded manager log limit=" +
+        AppendLog("[LOG_POLICY] session_retention_days=30 session_budget_mib=128; async bounded manager log limit=" +
                   (SessionLogWriter.MaxLogBytes / 1024 / 1024) +
                   "MB; recent status remains live in a bounded 128KB snapshot; VIIPER server log level=info.");
         AppendLog("[RUNTIME] " + RuntimeReadinessText);
@@ -340,10 +306,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    public bool CanStart => !Busy && !WirelessRelayModeActive;
-    public bool CanStop => Running && !Busy && !WirelessRelayModeActive;
-    public bool CanOperate => !Busy && (!WirelessRelayModeActive || IsBluetoothOutput);
-    public bool CanManageRuntime => !Running && !Busy && !WirelessRelayModeActive;
+    public bool CanStart => !Busy && !HasWirelessOutput;
+    public bool CanStop => Running && !Busy && !HasWirelessOutput;
+    public bool CanOperate => !Busy && (!HasWirelessOutput || IsBluetoothOutput);
+    public bool CanManageRuntime => !Running && !Busy && !HasWirelessOutput;
     public bool CanManualBleControl =>
         !Busy &&
         !AutoReconnectEnabled &&
@@ -810,62 +776,25 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public string LogText { get { lock (logGate) return log.ToString(); } }
 
-    public ICommand PingCommand { get; }
     public ICommand InstallUsbipCommand { get; }
-    public ICommand StartViiperServerCommand { get; }
-    public ICommand ScanPro2InputCommand { get; }
     public ICommand ConnectPro2InputCommand { get; }
-    public ICommand DisconnectPro2InputCommand { get; }
     public ICommand CalibrateSourceGyroCommand { get; }
-    public ICommand FixAudioDefaultsCommand { get; }
     public ICommand RunWin10BleDiagnosticCommand { get; }
     public ICommand ConfigureBleTurboCommand { get; }
     public ICommand RestoreBleTurboCommand { get; }
-    public ICommand DumpControllerEnumerationCommand { get; }
     public ICommand CleanupStaleVirtualDevicesCommand { get; }
     public ICommand RefreshSteamControllerCacheCommand { get; }
     public ICommand ExportDiagnosticsLogCommand { get; }
-    public ICommand ScanPro2SlotCommand { get; }
     public ICommand ConnectPro2SlotCommand { get; }
     public ICommand DisconnectPro2SlotCommand { get; }
     public ICommand CalibrateStickCenterSlotCommand { get; }
     public ICommand CalibrateStickRangeSlotCommand { get; }
     public ICommand StartDualSenseCommand { get; }
     public ICommand StartPro1Command { get; }
-    public ICommand StartDualSenseProfessionalImuCommand { get; }
     public ICommand StartPro2Command { get; }
     public ICommand StartXboxCommand { get; }
-    public ICommand StartXboxProfessionalImuCommand { get; }
-    public ICommand CalibrateGyroBiasCommand { get; }
-    public ICommand ResetGyroBiasCommand { get; }
-    public ICommand ResetIntegralCommand { get; }
-    public ICommand StartPitch90TestCommand { get; }
-    public ICommand StartYaw90TestCommand { get; }
-    public ICommand StartRoll90TestCommand { get; }
-    public ICommand Stop90TestCommand { get; }
-    public ICommand PulseGyroXCommand { get; }
-    public ICommand PulseGyroYCommand { get; }
-    public ICommand PulseGyroZCommand { get; }
     public ICommand StopCommand { get; }
     public ICommand ClearLogCommand { get; }
-
-    private void ExecuteProfessionalImuAction(
-        string operation,
-        Func<ViiperBridgeSession, string> action)
-    {
-        if (session is not { HasProfessionalImuRuntime: true } activeSession)
-        {
-            string message = "[PRO_IMU] " + operation +
-                             " ignored: start PS5 / Professional IMU Test or Xbox / Professional IMU Test first.";
-            AppendLog(message);
-            Status = "请先进入 Professional IMU Test 模式。";
-            return;
-        }
-
-        string result = action(activeSession);
-        AppendLog("[PRO_IMU_UI] " + operation + ": " + result);
-        Status = result;
-    }
 
     private void UpdateProfessionalImuSnapshot(ProfessionalImuUiSnapshot snapshot)
     {
@@ -929,35 +858,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         AppendLog("[PRO_IMU_AUDIT] static raw changed " + summary);
     }
 
-    private void StartProfessionalHidPulse(string axis)
-    {
-        string summary = professionalHidAuditController.StartPulse(
-            axis,
-            8192,
-            TimeSpan.FromSeconds(2),
-            Stopwatch.GetTimestamp());
-        selectedProfessionalHidAuditMode = ProfessionalHidAuditMode.ForceFinalGyroSyntheticPulse.ToString();
-        OnPropertyChanged(nameof(SelectedProfessionalHidAuditMode));
-        ProfessionalHidAuditStatusText = "HID Audit: synthetic pulse " + axis + " +8192 raw for 2s · " + summary;
-        AppendLog("[PRO_IMU_AUDIT] synthetic pulse start axis=" + axis +
-                  " raw=8192 duration_seconds=2 " + summary);
-    }
-
-    private async Task PingAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            string response = await PingCoreAsync(cancellationToken);
-            Status = "VIIPER server 已响应。";
-            AppendLog("[PING] " + response);
-        }
-        catch (Exception ex)
-        {
-            Status = "VIIPER server 未就绪：" + FirstLine(ex.Message);
-            AppendLog("ERROR ping: " + ex);
-        }
-    }
-
     private async Task<string> PingCoreAsync(CancellationToken cancellationToken)
     {
         return await PingCoreAsync(ParsePort(), cancellationToken);
@@ -971,9 +871,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             throw new IOException($"端口 {apiPort} 未返回 VIIPER 标识。请检查地址和端口后重试。");
         return result;
     }
-
-    private Task StartLocalViiperServerAsync(CancellationToken cancellationToken) =>
-        StartLocalViiperServerAsync(cancellationToken, null);
 
     private async Task StartLocalViiperServerAsync(CancellationToken cancellationToken, UsbipRuntime? verifiedClient)
     {
@@ -1002,13 +899,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             return;
         }
 
-        string? exe = FindLocalViiperExe();
-        if (exe == null)
-        {
-            Status = "无法打开内置 VIIPER。请检查程序完整性及缓存目录写入权限后重试。";
-            AppendLog("ERROR viiper server: local runtime not found and embedded extraction failed.");
-            throw new InvalidOperationException(Status);
-        }
+        string exe = FindLocalViiperExe();
 
         UsbipRuntime? usbip = verifiedClient ?? FindConfiguredUsbip();
         if (usbip == null)
@@ -1424,38 +1315,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         await RefreshRuntimeReadinessAsync(cancellationToken);
     }
 
-    private async Task ScanPro2InputAsync(CancellationToken cancellationToken)
-    {
-        await bleOperationGate.WaitAsync(cancellationToken);
-        try
-        {
-            Status = "正在扫描 Pro2 BLE，窗口仍可正常响应，请等待约 8 秒。";
-            InputStatus = "正在扫描未配对的 Pro2 BLE 广播...";
-            var progress = new DirectProgress<string>(AppendLog);
-            var candidates = await inputSource.ScanAsync(progress, TimeSpan.FromSeconds(8), cancellationToken);
-            if (candidates.Count == 0)
-            {
-                string diagnostic = inputSource.LastScanDiagnostic;
-                InputStatus = string.IsNullOrWhiteSpace(diagnostic)
-                    ? "没有扫描到真实 Pro2 BLE。唤醒手柄并确保没有被 ESP32、Switch、手机或旧进程占用。"
-                    : "没有扫描到真实 Pro2 BLE：" + diagnostic;
-                Status = InputStatus;
-                AppendLog("[PRO2_BLE] scan none");
-                return;
-            }
-
-            InputStatus = "发现 " + candidates.Count + " 个 Pro2 BLE 候选。";
-            foreach (string candidate in candidates)
-            {
-                AppendLog("[PRO2_BLE] candidate " + candidate);
-            }
-        }
-        finally
-        {
-            bleOperationGate.Release();
-        }
-    }
-
     public async Task RunStartupAutomationAsync()
     {
         if (shuttingDown || startupAutomationRan)
@@ -1559,11 +1418,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             Status = "真实 Pro2 BLE 未连接。请唤醒手柄，并确认没有被其他设备占用。";
         }
         RaiseConnectionStateChanged();
-    }
-
-    private async Task DisconnectPro2InputAsync(CancellationToken cancellationToken)
-    {
-        await DisconnectPro2SlotAsync(pro2Slots[0], cancellationToken);
     }
 
     private async Task CalibrateSourceGyroAsync(CancellationToken cancellationToken)
@@ -2567,26 +2421,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             other.InputSource.IsTransportConnected || other.InputSource.IsRunning)));
     }
 
-    private async Task ScanPro2SlotAsync(
-        Pro2ControllerSlot? slot,
-        CancellationToken cancellationToken)
-    {
-        if (slot == null)
-        {
-            return;
-        }
-
-        var progress = new Progress<string>(
-            line => AppendLog("[PRO2_SLOT " + slot.Index + "] " + line));
-        IReadOnlyList<string> found =
-            await slot.InputSource.ScanAsync(progress, TimeSpan.FromSeconds(8), cancellationToken);
-        slot.Status = found.Count == 0
-            ? "扫描完成：未发现 Pro2。"
-            : "扫描完成：候选 " + found.Count + " 个，点击连接会自动避开已占用地址。";
-        slot.RefreshFromSource();
-        UpdateMultiSlotInputStatus();
-    }
-
     private async Task DisconnectPro2SlotAsync(
         Pro2ControllerSlot? slot,
         CancellationToken cancellationToken)
@@ -3232,14 +3066,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private Task FixAudioDefaultsAsync(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        RunAudioEndpointGuard();
-        Status = "已检查 Windows 默认播放/通信/麦克风，DualSense 不会作为默认音频设备。";
-        return Task.CompletedTask;
-    }
-
     private async Task RunWin10BleDiagnosticAsync(CancellationToken cancellationToken)
     {
         Pro2ControllerSlot? slot = pro2Slots.FirstOrDefault(
@@ -3365,21 +3191,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             AppendLog("[BLE_TURBO_CONFIG] reconnect_and_measure=true preset=" + preset.Id + " write_success_is_not_rate_success=true");
             await EnterGameAsync(cancellationToken);
         }
-    }
-
-    private async Task DumpControllerEnumerationAsync(CancellationToken cancellationToken)
-    {
-        var client = new ViiperProtocolClient(Host, ParsePort());
-        IReadOnlyList<string> lines =
-            await ControllerEnumerationDiagnostics.DumpAsync(
-                client,
-                sessionLog.FilePath,
-                cancellationToken);
-        foreach (string line in lines)
-        {
-            AppendLog(line);
-        }
-        Status = "设备枚举诊断已写入日志。重点看 [VIIPER_DUMP]、[USBIP_PORT]、[PNP_HID]。";
     }
 
     private bool OwnsCurrentViiperServer() =>
@@ -3838,97 +3649,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private static string? FindLocalViiperExe()
-    {
-        // A packaged build must use the server it was tested with. Looking up
-        // the repository copy first made release EXEs silently run stale code.
-        string? embedded = ExtractEmbeddedViiperRuntime();
-        if (!string.IsNullOrWhiteSpace(embedded))
-        {
-            return embedded;
-        }
-
-        string relative = Path.Combine(
-            "tools",
-            "viiper",
-            "haptic-v0.8.0",
-            "viiper-haptic-v4.5.1.exe");
-        string? cursor = AppContext.BaseDirectory;
-        for (int i = 0; i < 8 && !string.IsNullOrWhiteSpace(cursor); i++)
-        {
-            string candidate = Path.GetFullPath(Path.Combine(cursor, relative));
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-            cursor = Directory.GetParent(cursor)?.FullName;
-        }
-
-        string cwdCandidate = Path.GetFullPath(relative);
-        if (File.Exists(cwdCandidate))
-        {
-            return cwdCandidate;
-        }
-
-        return null;
-    }
-
-    private static string? ExtractEmbeddedViiperRuntime()
-    {
-        Assembly assembly = Assembly.GetExecutingAssembly();
-        string root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "PRO2WirelessReceiverControlBoard",
-            "embedded",
-            "pro2-assistant-v" + SystemBluetoothDiagnostics.CurrentAppVersion,
-            "viiper",
-            "haptic-v0.8.0");
-        Directory.CreateDirectory(root);
-        string exe = Path.Combine(root, "viiper-haptic.exe");
-        string licenses = Path.Combine(root, "LICENSE.txt");
-
-        if (!ExtractResourceIfAvailable(
-                assembly,
-                "Embedded.viiper.haptic.exe",
-                exe))
-        {
-            return null;
-        }
-        ExtractResourceIfAvailable(
-            assembly,
-            "Embedded.viiper.haptic.license",
-            licenses);
-        return exe;
-    }
-
-    private static bool ExtractResourceIfAvailable(Assembly assembly, string resourceName, string destination)
-    {
-        using Stream? source = assembly.GetManifestResourceStream(resourceName);
-        if (source == null)
-        {
-            return false;
-        }
-
-        byte[] embeddedHash = SHA256.HashData(source);
-        source.Position = 0;
-        if (File.Exists(destination))
-        {
-            using FileStream existing = File.OpenRead(destination);
-            byte[] existingHash = SHA256.HashData(existing);
-            if (CryptographicOperations.FixedTimeEquals(embeddedHash, existingHash))
-            {
-                return true;
-            }
-        }
-
-        string temp = destination + ".tmp";
-        using (FileStream output = File.Create(temp))
-        {
-            source.CopyTo(output);
-        }
-        File.Move(temp, destination, overwrite: true);
-        return true;
-    }
+    private static string FindLocalViiperExe() => EmbeddedViiper.EnsureAvailable(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "PRO2WirelessReceiverControlBoard", "embedded", "viiper"));
 
     private int ParsePort()
     {
@@ -3946,7 +3669,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         bool isStartupAutomationOperation = false,
         bool allowWirelessOperation = false)
     {
-        if (WirelessRelayModeActive && !allowWirelessOperation)
+        if (HasWirelessOutput && !allowWirelessOperation)
         {
             Status="请先停止蓝牙转发，再操作本机手柄。";
             AppendLog("[WIRELESS_RELAY_MODE] blocked_local_operation="+operation);

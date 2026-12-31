@@ -332,7 +332,6 @@ public sealed partial class MainViewModel
         };
         activeRelay=requested;
         wirelessOutput=engine;
-        WirelessRelayModeActive=true;
         var face=new FaceButtonMapper();var rear=new RearButtonMapper();ViiperVirtualMode mappedMode=requested.Mode;
         Interlocked.Exchange(ref wirelessRearCancelRequested,0);long previousInputTicks=0;
         engine.TransformInput=(state,ticks)=>
@@ -395,7 +394,7 @@ public sealed partial class MainViewModel
             try { await engine.DisposeAsync(); }
             finally
             {
-                wirelessOutput=null;activeRelay=null;wirelessNfcStatus="";WirelessRelayModeActive=false;
+                wirelessOutput=null;activeRelay=null;wirelessNfcStatus="";
                 relayNotice=engine.RadioBackupDirectory==null?"转发已停止。":"转发已停止，原驱动已恢复。";
                 if(engine.RadioRestorePending)
                 {
